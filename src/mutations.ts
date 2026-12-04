@@ -55,7 +55,7 @@ export interface HiddenValue {
 export interface VisibleFormState {
   /** The final schema (see `calculateFinalSchema`) for `values`. */
   schema: JsfObjectSchema
-  /** The given values without the values of hidden fields. A new object: the given one is never changed. */
+  /** The given values without the values of hidden fields: the given object when nothing is hidden, otherwise a copy. The given values are never changed. */
   values: SchemaValue
   /** The values left out of `values`, with their path. */
   hiddenValues: HiddenValue[]
@@ -68,9 +68,9 @@ function hiddenPathsForMessage(hiddenValues: HiddenValue[]): string {
   return JSON.stringify(hiddenValues.map(({ path }) => path.join('.')))
 }
 
-function warnAboutHiddenFieldValues(hiddenValues: HiddenValue[]): void {
+function warnAboutHiddenFieldValues(hiddenValues: HiddenValue[], options: CreateHeadlessFormOptions): void {
   // An empty fieldset value ({} from the defaults) changes nothing, so it isn't worth a warning.
-  const filledHiddenValues = hiddenValues.filter(({ value }) => !isMissingForRequired(value))
+  const filledHiddenValues = hiddenValues.filter(({ value }) => !isMissingForRequired(value, options.legacyOptions))
   if (!hasWarnedAboutHiddenFieldValues && filledHiddenValues.length > 0) {
     hasWarnedAboutHiddenFieldValues = true
     console.warn(
@@ -146,13 +146,6 @@ function withoutValuesAt(values: SchemaValue, paths: string[][]): SchemaValue {
   return result
 }
 
-function countObjectValues(values: SchemaValue): number {
-  if (!isObjectValue(values)) {
-    return 0
-  }
-  return Object.values(values).reduce<number>((count, value) => count + 1 + countObjectValues(value), 0)
-}
-
 function hiddenPathsKey(hiddenValues: HiddenValue[]): string {
   return JSON.stringify(hiddenValues.map(({ path }) => JSON.stringify(path)).sort())
 }
@@ -187,15 +180,15 @@ export function calculateVisibleState({
   }
 
   if (!options.ignoreHiddenFieldValues) {
-    warnAboutHiddenFieldValues(hiddenValues)
+    warnAboutHiddenFieldValues(hiddenValues, options)
     return resultWithAllValues
   }
 
-  // Each pass drops the values the previous pass found hidden. Once a set of hidden paths comes
-  // back, the passes are going round in a loop. The cap bounds the work on very large forms.
+  // Each pass drops the values the previous pass found hidden. There are finitely many sets of
+  // hidden paths, so the passes either settle or bring back a set seen before, which means they
+  // would go round in a loop.
   const seenHiddenPaths = new Set([hiddenPathsKey(hiddenValues)])
-  const maxPasses = countObjectValues(values) + 1
-  for (let pass = 0; pass < maxPasses; pass++) {
+  while (true) {
     const visibleValues = withoutValuesAt(values, hiddenValues.map(({ path }) => path))
     const visibleSchema = calculateFinalSchema({ schema, values: visibleValues, options })
     const nextHiddenValues = collectHiddenValues(visibleSchema, values)

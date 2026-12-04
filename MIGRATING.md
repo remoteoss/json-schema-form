@@ -374,7 +374,8 @@ What the option does and doesn't do:
 - When ignoring a hidden value shows or hides other fields, the form is worked out again until the
   hidden fields stop changing.
 - A schema whose visibility never settles (two fields that each hide the other when it has a value)
-  is validated with every value, as without the option, and logs a one-time warning.
+  is validated with every value, as without the option, and logs a one-time warning. Its fields'
+  `isVisible` then also come from every value.
 - Your values are never changed: a hidden value stays in what you hold. Use each field's
   `isVisible` to leave hidden values out when you submit.
 - A hidden value still gets a `Not allowed` error unless `legacyOptions.allowForbiddenValues` is set,

@@ -233,6 +233,63 @@ describe('ignoreHiddenFieldValues', () => {
     expect(getField(form.fields, 'step_4')?.isVisible).toBe(true)
   })
 
+  it('settles even when it takes more passes than the form has values', () => {
+    const schema: JsfObjectSchema = {
+      type: 'object',
+      properties: { f0: { type: 'string' }, f1: { type: 'string' }, f2: { type: 'string' } },
+      allOf: [
+        { if: { required: ['f0'] }, else: { properties: { f1: false } } },
+        { if: { not: { required: ['f0'] } }, else: { properties: { f2: false } } },
+        { if: { required: ['f1'] }, else: { properties: { f0: false } } },
+        { if: { required: ['f2'] }, then: { properties: { f1: false } } },
+      ],
+    }
+    const values = { f0: 'v', f1: 'v', f2: 'v' }
+    const state = calculateVisibleState({ schema, values, options: { ignoreHiddenFieldValues: true } })
+
+    expect(state.hiddenValues.length).toBeGreaterThan(0)
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it('ignores hidden values in json-logic validations', () => {
+    const schema: JsfObjectSchema = {
+      'type': 'object',
+      'properties': {
+        has_contract_end: { type: 'string', enum: ['yes', 'no'] },
+        contract_days: { type: 'number' },
+        probation_days: { 'type': 'number', 'x-jsf-logic-validations': ['probation_within_contract'] },
+      },
+      'allOf': [
+        { if: { properties: { has_contract_end: { const: 'no' } }, required: ['has_contract_end'] }, then: { properties: { contract_days: false } } },
+      ],
+      'x-jsf-logic': {
+        validations: {
+          probation_within_contract: {
+            errorMessage: 'Probation must fit in the contract.',
+            rule: { or: [{ '!': { var: 'contract_days' } }, { '<=': [{ var: 'probation_days' }, { var: 'contract_days' }] }] },
+          },
+        },
+      },
+    }
+    const values = { has_contract_end: 'no', contract_days: 10, probation_days: 30 }
+
+    expect(createHeadlessForm(schema, { legacyOptions }).handleValidation(values).formErrors).toEqual({ probation_days: 'Probation must fit in the contract.' })
+    expect(createHeadlessForm(schema, { legacyOptions, ignoreHiddenFieldValues: true }).handleValidation(values).formErrors).toBeUndefined()
+  })
+
+  it('ignores hidden values in a root if', () => {
+    const schema: JsfObjectSchema = {
+      type: 'object',
+      properties: { pto_type: { type: 'string' }, carry_forward: yesNo, carryover_details: { type: 'string' } },
+      if: { properties: { pto_type: { const: 'unlimited' } }, required: ['pto_type'] },
+      then: { properties: { carry_forward: false, carryover_details: false } },
+      allOf: [{ if: { properties: { carry_forward: { const: 'yes' } }, required: ['carry_forward'] }, then: { required: ['carryover_details'] } }],
+    }
+    const form = createHeadlessForm(schema, { legacyOptions, ignoreHiddenFieldValues: true })
+
+    expect(form.handleValidation({ pto_type: 'unlimited', carry_forward: 'yes' }).formErrors).toBeUndefined()
+  })
+
   it('falls back to every value when visibility never settles', async () => {
     const schema: JsfObjectSchema = {
       type: 'object',
@@ -330,5 +387,6 @@ describe('ignoreHiddenFieldValues', () => {
   })
 
   // Per-row visibility isn't supported, so a row's conditions still read the row's hidden values.
+  // TODO: link the public issue for this gap.
   it.todo('ignores hidden values inside group-array rows')
 })
