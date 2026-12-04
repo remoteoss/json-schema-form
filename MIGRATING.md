@@ -317,6 +317,74 @@ form.handleValidation({ country: 'US' })
 > new option still works but logs a one-time console warning. Set `disallowNewConditionalOptions: true`
 > to silence it and adopt the future behavior early.
 
+### 4. **Values of hidden fields in conditions (`ignoreHiddenFieldValues`)**
+
+A field is hidden when a conditional branch sets it to `false`. By default, conditions still read
+the value a hidden field holds, for example one left over from an earlier choice. That value can
+make another field required even though the user can no longer see or change it.
+
+Setting `ignoreHiddenFieldValues: true` makes conditions, json-logic and `required` read only
+the values of the fields the schema shows for the current values:
+
+```typescript
+const form = createHeadlessForm(schema, {
+  ignoreHiddenFieldValues: true,
+})
+```
+
+Example: carryover details are required when carry forward is `"yes"`, and both fields are hidden
+when the time off is unlimited. The user picks `"yes"`, then switches to unlimited; `"yes"` stays in
+the values.
+
+```typescript
+const schema = {
+  type: 'object',
+  properties: {
+    pto_type: { type: 'string', enum: ['fixed', 'unlimited'] },
+    carry_forward: { type: 'string', enum: ['yes', 'no'] },
+    carryover_details: { type: 'string' },
+  },
+  allOf: [
+    {
+      if: { properties: { carry_forward: { const: 'yes' } }, required: ['carry_forward'] },
+      then: { required: ['carryover_details'] },
+      else: { properties: { carryover_details: false } },
+    },
+    {
+      if: { properties: { pto_type: { const: 'unlimited' } }, required: ['pto_type'] },
+      then: { properties: { carry_forward: false, carryover_details: false } },
+    },
+  ],
+}
+
+const form = createHeadlessForm(schema, {
+  ignoreHiddenFieldValues: true,
+  legacyOptions: { allowForbiddenValues: true },
+})
+form.handleValidation({ pto_type: 'unlimited', carry_forward: 'yes' })
+// Without the option: { formErrors: { carryover_details: 'Required field' } }, on a hidden field.
+// With the option: {}, carry_forward's hidden "yes" is ignored.
+```
+
+What the option does and doesn't do:
+
+- A hidden field counts as never filled in, everywhere the form reads values: conditions, `required`,
+  `anyOf` / `oneOf` / `not`, and json-logic validations and computed values. A rule that matches an
+  absent value (a key in `if.properties` but not in `if.required`) can therefore apply now.
+- When ignoring a hidden value shows or hides other fields, the form is worked out again until the
+  hidden fields stop changing.
+- A schema whose visibility never settles (two fields that each hide the other when it has a value)
+  is validated with every value, as without the option, and logs a one-time warning.
+- Your values are never changed: a hidden value stays in what you hold. Use each field's
+  `isVisible` to leave hidden values out when you submit.
+- A hidden value still gets a `Not allowed` error unless `legacyOptions.allowForbiddenValues` is set,
+  and it still meets a `required` on its own field.
+- Not inside group-array rows yet: a row's conditions still read the row's hidden values, as before.
+
+> **Deprecation warning:** while running with the default (`false`), a hidden field that holds a
+> value logs a one-time console warning. Set `ignoreHiddenFieldValues: true` to silence it
+> and adopt the future behavior early.
+
 ## Common Migration Issues
 
 ### 1. **ESM Import Errors**

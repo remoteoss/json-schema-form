@@ -1,12 +1,13 @@
 import type { ValidationError, ValidationErrorPath } from './errors'
 import type { Field } from './field/type'
+import type { VisibleFormState } from './mutations'
 import type { JsfObjectSchema, JsfSchema, ObjectValue, SchemaValue } from './types'
 import type { LegacyOptions } from './validation/schema'
 import { getErrorMessage } from './errors/messages'
 import { buildFieldSchema } from './field/schema'
-import { calculateFinalSchema, updateFieldProperties } from './mutations'
+import { calculateVisibleState, updateFieldProperties } from './mutations'
 import { addCustomJsonLogicOperations, removeCustomJsonLogicOperations } from './validation/json-logic'
-import { validateSchema } from './validation/schema'
+import { isMissingForRequired, validateSchema } from './validation/schema'
 import { isObjectValue } from './validation/util'
 
 export { LegacyOptions } from './validation/schema'
@@ -195,14 +196,39 @@ function applyCustomErrorMessages(errors: ValidationErrorWithMessage[], schema: 
 }
 
 /**
- * Validate a value against a schema
- * @param value - The value to validate
- * @param schema - The schema to validate against
+ * Validates the visible values against the schema worked out from them. A hidden value still
+ * gets the error it got before: `forbidden` (unless `allowForbiddenValues`), and it still meets
+ * `required` on its own path.
+ */
+function validateVisibleValues({ schema, values, hiddenValues }: VisibleFormState, options: LegacyOptions): ValidationError[] {
+  const errors = validateSchema(values, schema, options)
+  if (hiddenValues.length === 0) {
+    return errors
+  }
+
+  const hiddenPathsMeetingRequired = new Set(
+    hiddenValues
+      .filter(({ value }) => !isMissingForRequired(value, options))
+      .map(({ path }) => JSON.stringify(path)),
+  )
+  const visibleErrors = errors.filter(error =>
+    error.validation !== 'required' || !hiddenPathsMeetingRequired.has(JSON.stringify(transformErrorPath(error.path))),
+  )
+  const forbiddenErrors = hiddenValues.flatMap(({ path, value }) => validateSchema(value, false, options, path))
+
+  return [...visibleErrors, ...forbiddenErrors]
+}
+
+/**
+ * Validate the form values
+ * @param state - The schema and values worked out for the current form values
+ * @param options - Legacy options
  * @returns The validation result
  */
-function validate(value: SchemaValue, schema: JsfSchema, options: LegacyOptions = {}): ValidationResult {
+function validate(state: VisibleFormState, options: LegacyOptions = {}): ValidationResult {
   const result: ValidationResult = {}
-  const errors = validateSchema(value, schema, options)
+  const errors = validateVisibleValues(state, options)
+  const { schema } = state
 
   const errorsWithMessages = addErrorMessages(errors)
   const processedErrors = applyCustomErrorMessages(errorsWithMessages, schema)
@@ -240,6 +266,24 @@ export interface CreateHeadlessFormOptions {
    * @default false
    */
   disallowNewConditionalOptions?: boolean
+
+  /**
+   * When true, a field the schema hides for the current values (one a branch sets to `false`)
+   * counts as never filled in: conditions, `required`, composition and json-logic don't read its
+   * value. A value left in a hidden field no longer makes another field required or changes what
+   * else is hidden. When dropping a hidden value shows or hides other fields, the form is worked out
+   * again until it settles. A schema whose visibility never settles (two fields that hide each
+   * other) is validated with every value, as when this option is false, with a one-time warning.
+   *
+   * Hidden values are not removed from the values you hold, still get a `forbidden` error unless
+   * `legacyOptions.allowForbiddenValues` is set, and still meet a `required` on their own field.
+   * Group-array rows are not covered: a row's conditions still read the row's hidden values.
+   *
+   * When false (default), conditions read every value (legacy behavior) and a one-time deprecation
+   * warning is logged when a hidden field has a value. Will default to true in a future major release.
+   * @default false
+   */
+  ignoreHiddenFieldValues?: boolean
 
   /**
    * Custom user defined functions. A dictionary of name and function
@@ -351,7 +395,7 @@ export function createHeadlessForm(
   )
 
   // Make a new version of the schema with all the computed attrs applied, as well as the final version of each property (taking into account conditional rules)
-  const updatedSchema = calculateFinalSchema({
+  const { schema: updatedSchema } = calculateVisibleState({
     schema,
     values: initialValues,
     options,
@@ -366,15 +410,15 @@ export function createHeadlessForm(
     try {
       addCustomJsonLogicOperations(customJsonLogicOps)
 
-      const updatedSchema = calculateFinalSchema({
+      const visibleState = calculateVisibleState({
         schema,
         values: value,
         options,
       })
 
-      const result = validate(value, updatedSchema, options.legacyOptions)
+      const result = validate(visibleState, options.legacyOptions)
 
-      updateFieldProperties(fields, updatedSchema, schema)
+      updateFieldProperties(fields, visibleState.schema, schema)
 
       return result
     }

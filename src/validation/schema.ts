@@ -43,6 +43,22 @@ export interface LegacyOptions {
 }
 
 /**
+ * Whether a value counts as missing for `required`: undefined, null with `treatNullAsUndefined`,
+ * or an empty array or object.
+ */
+export function isMissingForRequired(value: SchemaValue, options: LegacyOptions = {}): boolean {
+  if (Array.isArray(value)) {
+    return value.length === 0
+  }
+
+  if (isObjectValue(value)) {
+    return Object.keys(value).length === 0
+  }
+
+  return value === undefined || (value === null && !!options.treatNullAsUndefined)
+}
+
+/**
  * Get the type of a schema
  * @param schema - The schema to get the type of
  * @returns The type of the schema, or an array of types if the schema is an array.
@@ -255,22 +271,7 @@ export function validateSchema(
 
   // If the schema defines "required", run required checks even when type is undefined.
   if (schema.required && isObjectValue(value)) {
-    const missingKeys = schema.required.filter((key: string) => {
-      const fieldValue = value[key]
-      // Field is considered missing if:
-      // - it's undefined OR
-      // - it's null AND treatNullAsUndefined option is true
-      // - it's an array/object and it's empty
-      if (Array.isArray(fieldValue)) {
-        return fieldValue.length === 0
-      }
-
-      if (isObjectValue(fieldValue)) {
-        return Object.keys(fieldValue).length === 0
-      }
-
-      return fieldValue === undefined || (fieldValue === null && options.treatNullAsUndefined)
-    })
+    const missingKeys = schema.required.filter((key: string) => isMissingForRequired(value[key], options))
 
     for (const key of missingKeys) {
       errors.push({
