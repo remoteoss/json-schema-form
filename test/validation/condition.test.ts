@@ -1,4 +1,4 @@
-import type { JsfObjectSchema } from '../../src/types'
+import type { JsfObjectSchema, NonBooleanJsfSchema } from '../../src/types'
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { createHeadlessForm } from '../../src'
 import { calculateVisibleState } from '../../src/mutations'
@@ -40,7 +40,7 @@ describe('condition validators', () => {
 })
 
 describe('ignoreHiddenFieldValues', () => {
-  const yesNo = { type: 'string', enum: ['yes', 'no'] } as const
+  const yesNo: NonBooleanJsfSchema = { type: 'string', enum: ['yes', 'no'] }
 
   // Carryover details are required when carry forward is "yes", and both fields are hidden
   // when the time off is unlimited.
