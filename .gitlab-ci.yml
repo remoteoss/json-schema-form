@@ -1,0 +1,80 @@
+# The checks every merge request gets, reproduced from .github/workflows/actions.yml (v1)
+# and .github/workflows/actions-v0.yml (v0). They read no secret and no CI variable.
+
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Pipelines started by hand or by API, to try a change to this file on a branch.
+    - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/
+
+default:
+  image: node:22.13.1 # the version in .nvmrc and v0/.nvmrc
+  interruptible: true
+  tags:
+    - size-m
+
+# v1 (src/). Skipped when a merge request only changes v0/, like actions.yml.
+# GitLab has no "every path except" rule, so the paths that are not v0/ are listed:
+# a new top-level folder must be added here.
+.v1_changes: &v1_changes
+  - '*' # files at the root, and the test suite submodule
+  - src/**/*
+  - test/**/*
+  - scripts/**/*
+  - .husky/**/*
+  - .agents/**/*
+  - .claude/**/*
+  - .vscode/**/*
+  - .github/ISSUE_TEMPLATE/**/*
+  - .github/media/**/*
+  - .github/pull_request_template.md
+  - .github/workflows/actions.yml
+  - .github/workflows/actions-v0.yml
+  - .github/workflows/zizmor.yml
+  - .gitlab/**/*
+
+v1 lint, types and tests:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *v1_changes
+    - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - node_modules
+  before_script:
+    # The official JSON Schema test suite is a submodule with an SSH URL; runners have no SSH, so fetch it over HTTPS.
+    - git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --depth 1
+    - npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+    - '[ -d node_modules ] || pnpm install'
+  script:
+    - pnpm check
+    - pnpm test
+
+# v0 (v0/). Runs on every merge request, like actions-v0.yml.
+.v0:
+  cache:
+    key:
+      files:
+        - v0/package-lock.json
+    paths:
+      - v0/node_modules
+  before_script:
+    - cd v0
+    - '[ -d node_modules ] || npm ci'
+
+v0 tests:
+  extends: .v0
+  script:
+    - npm run test
+
+v0 lint:
+  extends: .v0
+  script:
+    - npm run lint
+    - npm run prettier:check
+    - npm run check:pr-version
