@@ -101,7 +101,7 @@ The final release is done after merge.
 
 ### Publishing a stable release
 
-1.  Checkout `main` and pull the latest commit
+1.  Checkout `main` and pull the latest commit, in a clone of Remote's internal repository. The GitHub repository is a mirror: it refuses the release commit and tag.
 2.  Depending if you want a `patch` or `minor`, run the command `npm release:main:patch` or `npm release:main:minor`.
 
     1. You'll be shown what's the new version and prompt you if it's correct. Eg
@@ -118,7 +118,7 @@ The final release is done after merge.
     3. Finally, it will ask for the `@remoteoss` OTP for the NPM access to publish it.
     4. Done! A new release is [published on NPM](https://www.npmjs.com/package/@remoteoss/json-schema-form)! 🎉
 
-3.  Create [a new Github Release](https://github.com/remoteoss/json-schema-form/releases/new).
+3.  Create [a new Github Release](https://github.com/remoteoss/json-schema-form/releases/new), once the new tag shows up on GitHub (the mirror takes a few minutes).
     1. Choose the tag matching the newest version.
     2. Leave the title empty
     3. Copy the new part of the CHANGELOG to the description.

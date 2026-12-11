@@ -85,7 +85,7 @@ async function publish({ newVersion, otp }) {
   try {
     await runExec(cmd);
     console.log(`🎉 Version ${newVersion} published!"`);
-    console.log(`✍️ REMINDER: Please publish the release on Github too.`);
+    console.log(`✍️ REMINDER: Please publish the release on Github too, once the tag shows up there (the mirror takes a few minutes).`);
   } catch {
     console.log('🚨 Publish failed! Perhaps the OTP is wrong.');
     await revertCommit({ newVersion, main: true });

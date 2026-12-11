@@ -173,7 +173,7 @@ Pick the bump that matches your changes and run the matching command:
 | `minor` | New functionality, backward compatible          | `pnpm run release minor`    |
 | `patch` | Backward compatible bug fixes                   | `pnpm run release patch`    |
 
-1.  Checkout `main` and pull the latest commit
+1.  Checkout `main` and pull the latest commit, in a clone of Remote's internal repository. The GitHub repository is a mirror: it refuses the release commit and tag.
 2.  Run the command matching the bump you need (see the table above).
 
     1. You'll be shown what's the new version and prompt you if it's correct. E.g. with `pnpm run release minor`:
@@ -190,7 +190,7 @@ Pick the bump that matches your changes and run the matching command:
     3. Finally, it will ask for the `@remoteoss` OTP for the NPM access to publish it.
     4. Done! A new release is [published on NPM](https://www.npmjs.com/package/@remoteoss/json-schema-form)! 🎉
 
-3.  Create [a new Github Release](https://github.com/remoteoss/json-schema-form/releases/new).
+3.  Create [a new Github Release](https://github.com/remoteoss/json-schema-form/releases/new), once the new tag shows up on GitHub (the mirror takes a few minutes).
     1. Choose the tag matching the newest version.
     2. Leave the title empty
     3. Copy the new part of the CHANGELOG to the description.

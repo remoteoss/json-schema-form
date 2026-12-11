@@ -167,11 +167,11 @@ async function publish({ newVersion, releaseType, otp }) {
 
     console.log(`🎉 ${npmTag} version ${newVersion} published!`);
     if (releaseType === 'beta') {
-      console.log(`✍️ REMINDER: Please publish the release on Github too as "pre-release".`);
+      console.log(`✍️ REMINDER: Please publish the release on Github too as "pre-release", once the tag shows up there (the mirror takes a few minutes).`);
     }
 
     if (releaseType === 'official') {
-      console.log(`✍️ REMINDER: Please publish the release on Github too.`);
+      console.log(`✍️ REMINDER: Please publish the release on Github too, once the tag shows up there (the mirror takes a few minutes).`);
     }
     console.log(`Install with: npm i @remoteoss/json-schema-form@${npmTag}`);
   } catch {
