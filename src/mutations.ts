@@ -5,7 +5,7 @@ import { buildFieldSchema } from './field/schema'
 import { mergeFieldProperties, mergeSchemaBranch } from './utils'
 import { evaluateIfCondition } from './validation/conditions'
 import { applyComputedAttrsToSchema, getJsonLogicContextFromSchema } from './validation/json-logic'
-import { validateSchema } from './validation/schema'
+import { isMissingForRequired, validateSchema } from './validation/schema'
 import { isObjectValue, safeDeepClone } from './validation/util'
 
 /**
@@ -39,6 +39,173 @@ export function calculateFinalSchema({
   }
 
   return schemaCopy
+}
+
+/**
+ * A value the form holds for a field that the schema hides (sets to `false`) for the current values.
+ */
+export interface HiddenValue {
+  path: string[]
+  value: SchemaValue
+}
+
+/**
+ * The schema as the user sees it, worked out from the values of visible fields only.
+ */
+export interface VisibleFormState {
+  /** The final schema (see `calculateFinalSchema`) for `values`. */
+  schema: JsfObjectSchema
+  /** The given values without the values of hidden fields: the given object when nothing is hidden, otherwise a copy. The given values are never changed. */
+  values: SchemaValue
+  /** The values left out of `values`, with their path. */
+  hiddenValues: HiddenValue[]
+}
+
+let hasWarnedAboutHiddenFieldValues = false
+let hasWarnedAboutUnsettledVisibility = false
+
+function hiddenPathsForMessage(hiddenValues: HiddenValue[]): string {
+  return JSON.stringify(hiddenValues.map(({ path }) => path.join('.')))
+}
+
+function warnAboutHiddenFieldValues(hiddenValues: HiddenValue[], options: CreateHeadlessFormOptions): void {
+  // An empty fieldset value ({} from the defaults) changes nothing, so it isn't worth a warning.
+  const filledHiddenValues = hiddenValues.filter(({ value }) => !isMissingForRequired(value, options.legacyOptions))
+  if (!hasWarnedAboutHiddenFieldValues && filledHiddenValues.length > 0) {
+    hasWarnedAboutHiddenFieldValues = true
+    console.warn(
+      `[json-schema-form] Hidden fields have values: ${hiddenPathsForMessage(filledHiddenValues)}. `
+      + 'Conditions and validation still read them, so they can change what other fields require. '
+      + 'This is deprecated and will change in the next major version. '
+      + 'Set `ignoreHiddenFieldValues: true` to opt into the new behavior now.',
+    )
+  }
+}
+
+function warnAboutUnsettledVisibility(hiddenValues: HiddenValue[]): void {
+  if (!hasWarnedAboutUnsettledVisibility) {
+    hasWarnedAboutUnsettledVisibility = true
+    console.warn(
+      `[json-schema-form] The fields the schema hides never settle once hidden values are ignored (around ${hiddenPathsForMessage(hiddenValues)}). `
+      + 'The form is validated with every value, as without `ignoreHiddenFieldValues`. Check the schema for fields that hide each other.',
+    )
+  }
+}
+
+/**
+ * Lists the values held for fields that `schema` sets to `false`. A hidden object field is listed
+ * as a whole. Array items aren't walked: their conditionals run per row during validation, still
+ * with the row's hidden values, and per-row visibility isn't supported.
+ */
+function collectHiddenValues(schema: JsfObjectSchema, values: SchemaValue, path: string[] = []): HiddenValue[] {
+  if (!isObjectValue(values) || !schema.properties) {
+    return []
+  }
+
+  const hiddenValues: HiddenValue[] = []
+  for (const [key, property] of Object.entries(schema.properties)) {
+    const value = values[key]
+    if (!Object.hasOwn(values, key) || value === undefined) {
+      continue
+    }
+    if (property === false) {
+      hiddenValues.push({ path: [...path, key], value })
+    }
+    else if (typeof property === 'object' && property.properties) {
+      // An object property with `properties` is an object schema (a fieldset).
+      hiddenValues.push(...collectHiddenValues(property as JsfObjectSchema, value, [...path, key]))
+    }
+  }
+  return hiddenValues
+}
+
+/**
+ * Returns a copy of `values` without the given paths. Only the objects on the way to a removed
+ * path are copied; other values (files, arrays) are kept as they are.
+ */
+function withoutValuesAt(values: SchemaValue, paths: string[][]): SchemaValue {
+  if (paths.length === 0 || !isObjectValue(values)) {
+    return values
+  }
+
+  const result: ObjectValue = { ...values }
+  const nestedPaths = new Map<string, string[][]>()
+  for (const [key, ...rest] of paths) {
+    if (rest.length === 0) {
+      delete result[key]
+    }
+    else {
+      nestedPaths.set(key, [...(nestedPaths.get(key) ?? []), rest])
+    }
+  }
+  for (const [key, rest] of nestedPaths) {
+    if (Object.hasOwn(result, key)) {
+      result[key] = withoutValuesAt(result[key], rest)
+    }
+  }
+  return result
+}
+
+function hiddenPathsKey(hiddenValues: HiddenValue[]): string {
+  return JSON.stringify(hiddenValues.map(({ path }) => JSON.stringify(path)).sort())
+}
+
+/**
+ * Works out the final schema from the values of the fields it shows, so that a value left in a
+ * hidden field doesn't change the other fields (making one required, say).
+ *
+ * Without `options.ignoreHiddenFieldValues`, this is `calculateFinalSchema` with every value,
+ * and `hiddenValues` is empty (a one-time deprecation warning is logged when hidden fields have values).
+ *
+ * With it, hidden values are dropped and the schema is worked out again, until the fields it hides
+ * stop changing: dropping one hidden value can hide or show other fields. A schema whose visibility
+ * never settles (two fields that hide each other, say) gets the result with every value, as without
+ * the option.
+ */
+export function calculateVisibleState({
+  schema,
+  values,
+  options = {},
+}: {
+  schema: JsfObjectSchema
+  values: SchemaValue
+  options?: CreateHeadlessFormOptions
+}): VisibleFormState {
+  const schemaWithAllValues = calculateFinalSchema({ schema, values, options })
+  const resultWithAllValues = { schema: schemaWithAllValues, values, hiddenValues: [] }
+  let hiddenValues = collectHiddenValues(schemaWithAllValues, values)
+
+  if (hiddenValues.length === 0) {
+    return resultWithAllValues
+  }
+
+  if (!options.ignoreHiddenFieldValues) {
+    warnAboutHiddenFieldValues(hiddenValues, options)
+    return resultWithAllValues
+  }
+
+  // Each pass drops the values the previous pass found hidden. There are finitely many sets of
+  // hidden paths, so the passes either settle or bring back a set seen before, which means they
+  // would go round in a loop.
+  const seenHiddenPaths = new Set([hiddenPathsKey(hiddenValues)])
+  while (true) {
+    const visibleValues = withoutValuesAt(values, hiddenValues.map(({ path }) => path))
+    const visibleSchema = calculateFinalSchema({ schema, values: visibleValues, options })
+    const nextHiddenValues = collectHiddenValues(visibleSchema, values)
+    const nextKey = hiddenPathsKey(nextHiddenValues)
+
+    if (nextKey === hiddenPathsKey(hiddenValues)) {
+      return { schema: visibleSchema, values: visibleValues, hiddenValues }
+    }
+    if (seenHiddenPaths.has(nextKey)) {
+      break
+    }
+    seenHiddenPaths.add(nextKey)
+    hiddenValues = nextHiddenValues
+  }
+
+  warnAboutUnsettledVisibility(hiddenValues)
+  return resultWithAllValues
 }
 
 /**

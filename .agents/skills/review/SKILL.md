@@ -38,6 +38,7 @@ Done when every rule has been checked against the diff and every finding has a `
 - A `type` error on an `if.required` field makes the rule not match.
 - Value-based `items` conditionals run per row during validation. Per-row field state is not supported.
 - `handleValidation` updates `fields` in place.
+- By default, conditions read the values of hidden fields too. With `ignoreHiddenFieldValues`, `calculateVisibleState` drops them and works the schema out again until the hidden fields stop changing, falling back to every value when they never settle. Values under group-array `items` are never dropped.
 
 ## json-logic
 
