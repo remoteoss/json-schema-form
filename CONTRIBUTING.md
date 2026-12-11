@@ -1,8 +1,16 @@
 # Contributing
 
+## Where development happens
+
+Development of json-schema-form happens in Remote's internal repository. The GitHub repository, [remoteoss/json-schema-form](https://github.com/remoteoss/json-schema-form), is an exact mirror of it: the mirror pushes `main` and the tags there, and they are not changed on GitHub directly.
+
 ## Questions / Bugs / Feedback
 
-If you have questions about the library, found a bug or want to suggest a feature, please create an issue.
+If you have questions about the library, found a bug or want to suggest a feature, please create an issue on [GitHub](https://github.com/remoteoss/json-schema-form/issues).
+
+## Pull requests
+
+Pull requests on GitHub are welcome. A maintainer reviews them and, if the change is accepted, carries it over to the internal repository, keeping your commits and your authorship. The pull request is then closed on GitHub.
 
 ## Documentation
 
@@ -15,6 +23,8 @@ Documentation website is available [here](https://json-schema-form.vercel.app/).
    ```bash
    git clone https://github.com/remoteoss/json-schema-form.git --recursive
    ```
+
+   Maintainers clone the internal repository instead: changes and releases are pushed there.
 
    If you already cloned the repository without the submodules,
    you can initialize and update them with:
@@ -143,11 +153,14 @@ pnpm i -S @remoteoss/json-schema-form@1.0.1-dev.20230516-175718
 
 You can create as many dev releases as you need during the PRs, by running the same command.
 
-### Merging a PR
+### Merging a merge request
 
-A PR needs all CI checks to pass.
+This part is for maintainers, who work in the internal repository.
 
-By default, prefer to "Squash and Merge" giving it a message that follows the [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+- Every change is a merge request into `main`.
+- It needs the pipeline to pass, every discussion resolved, and the approval of a maintainer other than its author. A new push removes the approvals.
+- At merge, the branch is squashed into one commit on top of `main`, whose message is the merge request title. Rebase the branch first if `main` has moved.
+- So the title must follow the [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): the release reads it to write the changelog.
 
 ```bash
 - <type>[optional scope]: <description>

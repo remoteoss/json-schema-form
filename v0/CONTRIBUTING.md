@@ -86,11 +86,9 @@ npm i -S @remoteoss/json-schema-form@1.0.1-dev.20230516-175718
 
 You can create as many dev releases as you need during the PRs, by running the same command.
 
-### Merging a PR
+### Merging a merge request
 
-A PR needs all CI checks to pass.
-
-By default, prefer to "Squash and Merge" giving it a message that follows the [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+See [Merging a merge request](../CONTRIBUTING.md#merging-a-merge-request) in the root `CONTRIBUTING.md`: v0 changes follow the same rules. The title follows the [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 ```bash
 - <type>[optional scope]: <description>

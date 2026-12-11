@@ -9,7 +9,7 @@ Setup, architecture, dev releases and merging: [CONTRIBUTING.md](CONTRIBUTING.md
 
 `pnpm check && pnpm test`. This is what CI runs.
 
-A behavior change also needs a dev release tested in an internal Remote repo before merge. Mark it as pending in the PR description. Revert the `-dev` version in `package.json` before merge; CI does not catch it.
+A behavior change also needs a dev release tested in an internal Remote repo before merge. Mark it as pending in the merge request description. Revert the `-dev` version in `package.json` before merge; CI does not catch it.
 
 ## Conventions
 
@@ -20,7 +20,7 @@ A behavior change also needs a dev release tested in an internal Remote repo bef
 - Encode invariants in types (`JsfObjectSchema`, `NonBooleanJsfSchema`) instead of runtime checks the types already guarantee.
 - Official suite tests that v1 fails are skipped via `test/json-schema-test-suite/failed-json-schema-test-suite.json`. When a change makes one pass, delete its entry. Regenerate the file with `pnpm test:write-failed-tests`.
 - A behavior change ships behind an opt-in option, with a one-time deprecation warning and a `MIGRATING.md` entry (see `disallowNewConditionalOptions`). Legacy switches go under `legacyOptions`, named for what they do, not a version. Warnings name the exact option to set.
-- When a change alters a rule or caveat in `.agents/skills/` or the `modifySchema` JSDoc, update it in the same PR.
+- When a change alters a rule or caveat in `.agents/skills/` or the `modifySchema` JSDoc, update it in the same merge request.
 
 ## Review
 
