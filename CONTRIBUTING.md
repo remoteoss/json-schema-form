@@ -161,6 +161,7 @@ This part is for maintainers, who work in the internal repository.
 - It needs the pipeline to pass, every discussion resolved, and the approval of a maintainer other than its author. A new push removes the approvals.
 - At merge, the branch is squashed into one commit on top of `main`, whose message is the merge request title. Rebase the branch first if `main` has moved.
 - So the title must follow the [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): the release reads it to write the changelog.
+- The title becomes public with the commit, so it holds no issue ID and no link: put them in the description. The pipeline checks both and fails otherwise. Renaming a merge request does not start a new pipeline: after a rename, run the pipeline again from the merge request, or the new title merges unchecked.
 
 ```bash
 - <type>[optional scope]: <description>
