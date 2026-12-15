@@ -10,7 +10,7 @@ If you have questions about the library, found a bug or want to suggest a featur
 
 ## Pull requests
 
-Pull requests on GitHub are welcome. A maintainer reviews them and, if the change is accepted, carries it over to the internal repository, keeping your commits and your authorship. The pull request is then closed on GitHub.
+Pull requests on GitHub are welcome. A maintainer reviews them and, if the change is accepted, carries it over to the internal repository, where it lands on `main` as one commit (every change is squashed) with you credited as co-author. The pull request is then closed on GitHub.
 
 ## Documentation
 

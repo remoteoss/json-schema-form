@@ -1,0 +1,36 @@
+name: Pull request from a fork
+
+# This repository is a mirror, so a pull request opened from a fork can't be merged here.
+# This workflow tells its author what happens next (see CONTRIBUTING, "Pull requests").
+#
+# It runs on pull_request_target, so that it may comment on a pull request from a fork. It
+# never checks out or runs the pull request's code, and reads nothing from the pull request
+# but its number.
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout; only the pull request number is used
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Tell the author what happens next
+    if: github.event.pull_request.head.repo.full_name != github.repository && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$REPOSITORY/issues/$NUMBER/comments" --silent --field body=@- <<'BODY'
+          Thank you for this pull request!
+
+          Development of json-schema-form happens in Remote's internal repository, and this GitHub repository is a mirror of it, so pull requests can't be merged here.
+
+          A maintainer will read yours. If the change is accepted, they carry it over to the internal repository, where it lands on `main` as one commit with you credited as co-author, then close this pull request with a note. If it isn't, they close it with the reason. More in [CONTRIBUTING](https://github.com/remoteoss/json-schema-form/blob/main/CONTRIBUTING.md#pull-requests).
+          BODY
