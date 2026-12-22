@@ -128,30 +128,30 @@ $ npm link @remoteoss/json-schema-form
 
 #### Public release
 
-If you need a public release (for example, to run it on your project CI), you can publish a `dev` release.
+If you need a public release (for example, to run it on your project CI), you can publish a `dev` release from your feature branch.
 
-Note that only core maintainers can publish public releases. If needed, ask us in the PR and we'll do it for you. Check PR #3 for the video walkthrough.
+Note that only maintainers can create tags to trigger public releases. If needed, ask us in the pull request and we'll do it for you.
 
-1.  Locally run the script `pnpm run release:dev patch` or `pnpm run release:dev minor` depending on your changes.
-    1. You'll be shown what's the new version and prompt you if it's correct. Eg
-       ```
-       Creating a new dev...
-       :: Current version: 1.0.0
-       :::::: New version: 1.0.1-dev.20230516175718
-       Ready to commit and publish it? (y/n)
-       ```
-    2. Then it will ask for the `@remoteoss` OTP for the NPM access to publish it.
-    3. Done! 🎉
+1. Make sure your feature branch is clean and up to date with `main`.
+2. Run `pnpm run release:dev`.
+   1. It shows the new tag (`1.0.0-dev.<YYYYMMDDHHMMSS>`) and asks for confirmation:
+      ```
+      :: Branch: feat/my-change (a1b2c3d)
+      :::::: New dev tag: 1.0.0-dev.20261222150000
+      Create and push tag 1.0.0-dev.20261222150000 to trigger a v1-dev CI release? (y/n)
+      ```
+   2. It pushes the tag to the internal repository without modifying `package.json` or creating a commit.
+   3. The tag mirrors to GitHub, where the Release workflow builds, tests, and publishes the package to npm with provenance under the `v1-dev` dist-tag (no GitHub Release is created).
 
-Every `dev` release is [tagged as `dev`](https://docs.npmjs.com/cli/v9/commands/npm-publish#tag), which means it won't be automatically installed in your project by default.
+Every `dev` release is [tagged as `v1-dev`](https://docs.npmjs.com/cli/v10/commands/npm-publish#tag), which means it won't be automatically installed in your project by default.
 
 You must specify the exact version, for example:
 
 ```bash
-pnpm i -S @remoteoss/json-schema-form@1.0.1-dev.20230516-175718
+pnpm i -S @remoteoss/json-schema-form@1.0.0-dev.20261222150000
 ```
 
-You can create as many dev releases as you need during the PRs, by running the same command.
+You can create as many dev releases as you need on a branch by running the same command again.
 
 ### Merging a merge request
 
@@ -187,27 +187,17 @@ Pick the bump that matches your changes and run the matching command:
 | `minor` | New functionality, backward compatible          | `pnpm run release minor`    |
 | `patch` | Backward compatible bug fixes                   | `pnpm run release patch`    |
 
-1.  Checkout `main` and pull the latest commit, in a clone of Remote's internal repository. The GitHub repository is a mirror: it refuses the release commit and tag.
-2.  Run the command matching the bump you need (see the table above).
-
-    1. You'll be shown what's the new version and prompt you if it's correct. E.g. with `pnpm run release minor`:
-
-       ```
-       Creating a new version...
-       :: Current version: 1.0.0
-       :::::: New version: 1.1.0
-       Ready to commit and publish it? (y/n)
-
-       ```
-
-    2. Then it will update the CHANGELOG using [generate-changelog](https://github.com/lob/generate-changelog). You may change it if needed, before going to the next step.
-    3. Finally, it will ask for the `@remoteoss` OTP for the NPM access to publish it.
-    4. Done! A new release is [published on NPM](https://www.npmjs.com/package/@remoteoss/json-schema-form)! 🎉
-
-3.  Create [a new Github Release](https://github.com/remoteoss/json-schema-form/releases/new), once the new tag shows up on GitHub (the mirror takes a few minutes).
-    1. Choose the tag matching the newest version.
-    2. Leave the title empty
-    3. Copy the new part of the CHANGELOG to the description.
+1. Checkout `main` and pull the latest commit, in a clone of Remote's internal repository. The GitHub repository is a mirror and cannot accept release branches or tags.
+2. Run the command matching the bump you need (see the table above), e.g. `pnpm run release patch` or `pnpm run release minor`.
+   1. It computes the next version and shows a preview of the generated `CHANGELOG.md` entry from the conventional commits since the last stable tag, then asks for confirmation:
+      ```
+      :: Current version: 1.2.21
+      :::::: New version (minor): 1.3.0
+      ```
+   2. On confirmation, it updates `package.json` and `CHANGELOG.md`, commits them on a `release/<version>` branch, pushes the branch, and opens a release merge request titled `<version>`.
+3. Review the release merge request (edit `CHANGELOG.md` directly in the merge request if needed), get an approval, and merge it into `main`.
+4. Once merged to `main`, CI tags the merged commit with `<version>` and the tag mirrors to GitHub.
+5. GitHub's Release workflow checks, tests, builds, [publishes the package to npm](https://www.npmjs.com/package/@remoteoss/json-schema-form) with provenance (under `latest`, or `legacy` if older than the current `latest`), and creates the GitHub Release from the matching `CHANGELOG.md` section. No local npm credentials or OTP are needed.
 
 ## How it works
 

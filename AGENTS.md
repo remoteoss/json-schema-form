@@ -9,7 +9,7 @@ Setup, architecture, dev releases and merging: [CONTRIBUTING.md](CONTRIBUTING.md
 
 `pnpm check && pnpm test`. This is what CI runs.
 
-A behavior change also needs a dev release tested in an internal Remote repo before merge. Mark it as pending in the merge request description. Revert the `-dev` version in `package.json` before merge; CI does not catch it.
+A behavior change also needs a dev release (`pnpm run release:dev`) tested in an internal Remote repo before merge. Mark it as pending in the merge request description. Dev releases push a tag and do not modify `package.json`.
 
 ## Conventions
 

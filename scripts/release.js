@@ -1,219 +1,283 @@
-import path from 'path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import semver from 'semver';
-import { fileURLToPath } from 'url';
-import { readFileSync } from 'fs';
 
 import {
+  GITHUB_ORIGIN_MESSAGE,
+  openReviewRequest,
+  originRepo,
+} from './forge.js';
+import {
+  formatReleaseNotes,
+  formatReleasePrBody,
+  generateChangelogContent,
+  GIT_LOG_FORMAT,
+  parseGitLog,
+  prependChangelog,
+} from './release-changelog.js';
+import {
   askForConfirmation,
-  askForText,
   checkGitStatus,
-  checkNpmAuth,
-  runExec,
-  revertCommit,
-  revertChanges,
   getDateYYYYMMDDHHMMSS,
+  git as runGit,
 } from './release.helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const packageJsonPath = path.resolve(__dirname, '../package.json');
-const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+const repoRoot = path.resolve(__dirname, '..');
+const packageJsonPath = path.resolve(repoRoot, 'package.json');
+const changelogPath = path.resolve(repoRoot, 'CHANGELOG.md');
+const releaseWorkflowPath = path.resolve(repoRoot, '.github/workflows/release.yml');
 
-const releaseTypes = ['dev', 'beta', 'official'];
+const git = (args, options = {}) => runGit(args, { cwd: repoRoot, ...options });
+
+const releaseTypes = ['dev', 'official'];
 // 'major' is disabled to avoid accidental major releases
 const bumpTypes = ['patch', 'minor'];
+const STABLE_V1_TAG = /^[1-9]\d*\.\d+\.\d+$/;
 
-async function checkGitBranchAndStatus() {
-  const releaseType = process.argv[2];
-  console.log(`Checking your branch for ${releaseType} release...`);
-
-  const resultBranch = await runExec('git branch --show-current', {
-    silent: true,
-  });
-  const branchName = resultBranch.stdout.toString().trim();
-
-  if (releaseType === 'dev') {
-    // For dev releases, cannot be on main branch
-    if (branchName === 'main') {
-      console.error(`🟠 You are at "main". Dev versions cannot be released from main branch.`);
-      process.exit(1);
-    }
-  } else if (releaseType === 'beta') {
-    // For beta releases, must be on main branch and up to date
-    if (branchName !== 'main') {
-      console.error(
-        `🟠 You are at "${branchName}" instead of "main" branch. Beta versions must be released from main.`
-      );
-      process.exit(1);
-    }
-
-    // Check if local main is up to date
-    await runExec('git remote update', { silent: true });
-    const resultStatus = await runExec('git status -uno', { silent: true });
-    const mainStatus = resultStatus.stdout.toString().trim();
-
-    if (!mainStatus.includes("Your branch is up to date with 'origin/main'.")) {
-      console.error(`🟠 Please make sure your branch is up to date with the git repo.`);
-      process.exit(1);
-    }
-  }
-
-  await checkGitStatus();
+function readPackageJson() {
+  return JSON.parse(readFileSync(packageJsonPath, 'utf8'));
 }
 
-async function getNewVersion() {
-  async function getVersionsFromGitTags() {
-    const result = await runExec(`git tag --list --sort=-committerdate`, { silent: true });
-    const tags = result.stdout.toString().trim().split('\n');
-    return tags
+function listRemoteTags() {
+  const output = git(['ls-remote', '--tags', '--refs', 'origin']);
+  if (!output) {
+    return [];
   }
+  return output
+    .split('\n')
+    .map((line) => line.split('\t')[1]?.replace(/^refs\/tags\//, '').trim())
+    .filter(Boolean);
+}
 
-  const releaseType = process.argv[2];
-  const bumpType = process.argv[3];
+function tagExists(tag) {
+  try {
+    git(['rev-parse', '--quiet', '--verify', `refs/tags/${tag}`]);
+    return true;
+  } catch {
+    // Check remote too
+  }
+  return Boolean(git(['ls-remote', '--tags', 'origin', `refs/tags/${tag}`]));
+}
 
-  if (!releaseTypes.includes(releaseType)) {
-    console.error(`🟠 Invalid release type. Use ${releaseTypes.join(', ')}`);
+function branchExists(branchName) {
+  try {
+    git(['rev-parse', '--quiet', '--verify', `refs/heads/${branchName}`]);
+    return true;
+  } catch {
+    // Check remote too
+  }
+  const remote = git(['ls-remote', '--heads', 'origin', branchName]);
+  return Boolean(remote);
+}
+
+function getLatestStableTag() {
+  const tags = listRemoteTags()
+    .filter((tag) => STABLE_V1_TAG.test(tag))
+    .sort(semver.rcompare);
+  return tags[0] ?? null;
+}
+
+async function releaseDev() {
+  const branchName = git(['branch', '--show-current']);
+  if (!branchName || branchName === 'main') {
+    console.error('🟠 Dev releases must be cut from a feature branch, not from "main" or detached HEAD.');
     process.exit(1);
   }
 
-  const currentVersion = packageJson.version;
+  checkGitStatus(repoRoot);
 
-  if (releaseType === 'dev') {
-    const timestamp = getDateYYYYMMDDHHMMSS();
-    console.log('Creating new dev version...');
-    return `1.0.0-dev.${timestamp}`;
+  if (!existsSync(releaseWorkflowPath)) {
+    console.error(
+      '🟠 This branch does not contain .github/workflows/release.yml. Rebase it on main first so CI can publish the dev tag.',
+    );
+    process.exit(1);
   }
 
-  if (releaseType === 'beta') {
-    // For beta releases
-    console.log('Creating new beta version...');
-    if (currentVersion.includes('-beta.')) {
-      return semver.inc(currentVersion, 'prerelease', 'beta');
-    } else {
-      // get latest beta version from git tags
-      const tags = await getVersionsFromGitTags();
-      const latestBetaTag = tags.find(tag => tag.includes('-beta.'));
-      // If no beta version found, use current version with -beta.0 as the starting point
-      const latestBetaVersion = latestBetaTag ? latestBetaTag.replace('v', '') : `${currentVersion}-beta.0`;
-      return semver.inc(latestBetaVersion, 'prerelease', 'beta');
-    }
+  const currentVersion = readPackageJson().version;
+  if (!STABLE_V1_TAG.test(currentVersion)) {
+    console.error(
+      `🟠 package.json version "${currentVersion}" is not a stable v1 base version. Revert any -dev version in package.json before tagging a dev release.`,
+    );
+    process.exit(1);
   }
 
-  if (releaseType === 'official') {
-    if (!bumpTypes.includes(bumpType)) {
-      console.error(`🟠 Invalid bump type. Use ${bumpTypes.join(', ')}\ne.g. pnpm run release patch`);
-      process.exit(1);
-    }
-
-    // get latest official version from git tags
-    const tags = await getVersionsFromGitTags();
-    const latestOfficialTag = tags.find(tag => !tag.includes('-beta.') && !tag.includes('-dev.'));
-    // If no official version found, use v0.0.0 as the starting point
-    const latestOfficialVersion = latestOfficialTag
-      ? semver.coerce(latestOfficialTag).version
-      : '0.0.0';
-
-
-    return semver.inc(latestOfficialVersion, bumpType);
-  }
-}
-
-async function bumpVersion({ newVersion }) {
-  const cmd = `npm version --no-git-tag-version ${newVersion}`;
-  await runExec(cmd);
-}
-
-async function build() {
-  console.log('Building version...');
-  const cmd = 'npm run build';
-  await runExec(cmd);
-}
-
-async function updateChangelog() {
-  console.log('Updating changelog...');
-  const cmd = 'npx generate-changelog';
-  await runExec(cmd);
-}
-
-async function gitCommit({ newVersion, releaseType }) {
-  console.log('Committing published version...');
-
-  let cmd;
-  if (releaseType === 'beta' || releaseType === 'official') {
-    // For beta and official releases, we commit package.json changes and changelog
-    cmd = `git add package.json CHANGELOG.md && git commit -m "Release ${newVersion}" && git tag ${newVersion} && git push && git push origin --tags`;
-  } else {
-    // For dev, we only create a tag
-    cmd = `git tag ${newVersion} && git push origin --tags`;
+  const headShort = git(['rev-parse', '--short', 'HEAD']);
+  const newVersion = `1.0.0-dev.${getDateYYYYMMDDHHMMSS()}`;
+  if (tagExists(newVersion)) {
+    console.error(`🟠 Tag ${newVersion} already exists. Wait a second and try again.`);
+    process.exit(1);
   }
 
-  await runExec(cmd);
-}
+  console.log(`:: Branch: ${branchName} (${headShort})`);
+  console.log(`:::::: New dev tag: ${newVersion}`);
 
-async function publish({ newVersion, releaseType, otp }) {
-  console.log('Publishing new version...');
-  const npmTag = releaseType === 'official' ? 'latest' : `v1-${releaseType}`;
-  const originalVersion = packageJson.version;
-
-  try {
-    // Publish with the dev/beta version
-    const cmd = `npm publish --access=public --tag=${npmTag} --otp=${otp}`;
-    await runExec(cmd);
-
-    // For dev releases, revert package.json back to original version
-    if (releaseType === 'dev') {
-      const revertCmd = `npm version --no-git-tag-version ${originalVersion}`;
-      await runExec(revertCmd);
-    }
-
-    console.log(`🎉 ${npmTag} version ${newVersion} published!`);
-    if (releaseType === 'beta') {
-      console.log(`✍️ REMINDER: Please publish the release on Github too as "pre-release", once the tag shows up there (the mirror takes a few minutes).`);
-    }
-
-    if (releaseType === 'official') {
-      console.log(`✍️ REMINDER: Please publish the release on Github too, once the tag shows up there (the mirror takes a few minutes).`);
-    }
-    console.log(`Install with: npm i @remoteoss/json-schema-form@${npmTag}`);
-  } catch {
-    console.log('🚨 Publish failed! Perhaps the OTP is wrong.');
-    await revertCommit({ newVersion });
-  }
-}
-
-async function init() {
-  const releaseType = process.argv[2];
-  await checkGitBranchAndStatus();
-  const newVersion = await getNewVersion();
-
-  console.log(':: Current version:', packageJson.version);
-  console.log(`:::::: New version (${releaseType}):`, newVersion);
-
-  const answer = await askForConfirmation('Ready to commit and publish it?');
-
+  const answer = await askForConfirmation(
+    `Create and push tag ${newVersion} to trigger a v1-dev CI release?`,
+  );
   if (answer === 'no') {
     process.exit(1);
   }
 
-  await checkNpmAuth();
-
-  await bumpVersion({ newVersion });
-
-  // Only update changelog for beta releases
-  if (releaseType !== 'dev') {
-    await updateChangelog();
-    const answerChangelog = await askForConfirmation(
-      'Changelog is updated. You may tweak it as needed. Once ready, press Y to continue.'
-    );
-    if (answerChangelog === 'no') {
-      await revertChanges();
+  git(['tag', newVersion]);
+  try {
+    git(['push', 'origin', `refs/tags/${newVersion}`], { stdio: 'inherit' });
+  } catch (error) {
+    try {
+      git(['tag', '-d', newVersion]);
+    } catch {
+      // Best-effort cleanup of local tag on push failure
     }
+    throw error;
   }
 
-  await build();
-  const otp = await askForText('🔐 What is the NPM Auth OTP? (Check 1PW) ');
-
-  await gitCommit({ newVersion, releaseType });
-  await publish({ newVersion, releaseType, otp });
+  console.log(`🎉 Tag ${newVersion} pushed!`);
+  console.log('The tag mirrors to GitHub, where the Release workflow builds, tests and publishes it to npm under v1-dev.');
+  console.log(`Once published, install with: pnpm i @remoteoss/json-schema-form@${newVersion}`);
 }
 
-init();
+async function releaseOfficial(repo, bumpType) {
+  if (!bumpTypes.includes(bumpType)) {
+    console.error(`🟠 Invalid bump type. Use ${bumpTypes.join(', ')}\ne.g. pnpm run release patch`);
+    process.exit(1);
+  }
+
+  const branchName = git(['branch', '--show-current']);
+  if (branchName !== 'main') {
+    const location = branchName ? `"${branchName}"` : 'detached HEAD';
+    console.error(`🟠 You are on ${location}. Run stable releases from an up-to-date "main" branch.`);
+    process.exit(1);
+  }
+
+  checkGitStatus(repoRoot);
+
+  console.log('Fetching main and tags from origin...');
+  git(['fetch', 'origin', 'main', '--tags']);
+
+  if (git(['rev-parse', 'HEAD']) !== git(['rev-parse', 'origin/main'])) {
+    console.error('🟠 Local main is not up to date with origin/main. Run: git pull');
+    process.exit(1);
+  }
+
+  const packageJson = readPackageJson();
+  const currentVersion = packageJson.version;
+  if (!STABLE_V1_TAG.test(currentVersion)) {
+    console.error(`🟠 package.json version "${currentVersion}" is not a stable v1 version.`);
+    process.exit(1);
+  }
+
+  const latestTag = getLatestStableTag();
+  if (!latestTag) {
+    console.error('🟠 No stable v1 tag found on origin.');
+    process.exit(1);
+  }
+  if (latestTag !== currentVersion) {
+    console.error(
+      `🟠 package.json has ${currentVersion}, but the latest stable v1 tag on origin is ${latestTag}. Ensure the previous release finished tagging before cutting a new one.`,
+    );
+    process.exit(1);
+  }
+
+  const newVersion = semver.inc(currentVersion, bumpType);
+  if (!newVersion) {
+    console.error(`🟠 Could not compute next ${bumpType} version from ${currentVersion}.`);
+    process.exit(1);
+  }
+  if (tagExists(newVersion)) {
+    console.error(`🟠 Tag ${newVersion} already exists.`);
+    process.exit(1);
+  }
+
+  const releaseBranch = `release/${newVersion}`;
+  if (branchExists(releaseBranch)) {
+    console.error(`🟠 Branch ${releaseBranch} already exists locally or on origin.`);
+    process.exit(1);
+  }
+
+  const rawLog = git(['log', `${latestTag}..HEAD`, '--no-merges', `--format=${GIT_LOG_FORMAT}`]);
+  const commits = parseGitLog(rawLog);
+  if (commits.length === 0) {
+    console.error(`🟠 No commits found since ${latestTag}.`);
+    process.exit(1);
+  }
+
+  const sectionsContent = generateChangelogContent(commits);
+  if (!sectionsContent) {
+    console.error(`🟠 No conventional commits found since ${latestTag}.`);
+    process.exit(1);
+  }
+
+  const releaseNotes = formatReleaseNotes(newVersion, sectionsContent);
+
+  console.log(`:: Current version: ${currentVersion}`);
+  console.log(`:::::: New version (${bumpType}): ${newVersion}`);
+  console.log(`\nChangelog preview:\n\n${releaseNotes}\n`);
+
+  const answer = await askForConfirmation(
+    `Create branch ${releaseBranch} and open the release merge request?`,
+  );
+  if (answer === 'no') {
+    process.exit(1);
+  }
+
+  git(['checkout', '-b', releaseBranch], { stdio: 'inherit' });
+
+  packageJson.version = newVersion;
+  writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
+
+  const existingChangelog = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : '';
+  writeFileSync(changelogPath, prependChangelog(existingChangelog, releaseNotes));
+
+  git(['add', 'package.json', 'CHANGELOG.md'], { stdio: 'inherit' });
+  git(['commit', '-m', newVersion], { stdio: 'inherit' });
+  git(['push', '-u', 'origin', releaseBranch], { stdio: 'inherit' });
+
+  console.log('Opening the release merge request...');
+  const opened = openReviewRequest(repo, {
+    title: newVersion,
+    body: formatReleasePrBody(newVersion, sectionsContent),
+    branch: releaseBranch,
+    base: 'main',
+  });
+
+  if (opened) {
+    console.log(`✅ Opened release merge request: ${newVersion}`);
+  } else {
+    console.log(
+      `⚠️  Could not open the merge request automatically. Open it manually from ${releaseBranch} into main, titled "${newVersion}".`,
+    );
+  }
+
+  console.log('\nNext steps:');
+  console.log('1. Review and tweak CHANGELOG.md in the merge request if needed, get an approval, and merge to main.');
+  console.log(`2. The pipeline on main creates the ${newVersion} tag on the merged commit.`);
+  console.log('3. The tag mirrors to GitHub, where the Release workflow publishes to npm with provenance and creates the GitHub Release.');
+}
+
+async function init() {
+  const releaseType = process.argv[2];
+  const bumpType = process.argv[3];
+
+  if (!releaseTypes.includes(releaseType)) {
+    console.error(`🟠 Invalid release type "${releaseType ?? ''}". Use: ${releaseTypes.join(', ')}`);
+    process.exit(1);
+  }
+
+  const repo = originRepo(repoRoot);
+  if (repo.forge === 'github') {
+    console.error(GITHUB_ORIGIN_MESSAGE);
+    process.exit(1);
+  }
+
+  if (releaseType === 'dev') {
+    await releaseDev();
+  } else {
+    await releaseOfficial(repo, bumpType);
+  }
+}
+
+init().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
