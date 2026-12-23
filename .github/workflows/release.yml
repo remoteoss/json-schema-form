@@ -174,9 +174,9 @@ jobs:
           NPM_DIST_TAG: ${{ steps.npm-tag.outputs.tag }}
         run: |
           if [ -n "${NPM_DIST_TAG}" ]; then
-            npm publish release-artifact/package.tgz --provenance --access public --tag "${NPM_DIST_TAG}"
+            npm publish ./release-artifact/package.tgz --provenance --access public --tag "${NPM_DIST_TAG}"
           else
-            npm publish release-artifact/package.tgz --provenance --access public
+            npm publish ./release-artifact/package.tgz --provenance --access public
           fi
 
       - name: Checkout Repo for changelog
