@@ -20,8 +20,8 @@ A behavior change also needs a dev release (`pnpm run release:dev`) tested in an
 - Encode invariants in types (`JsfObjectSchema`, `NonBooleanJsfSchema`) instead of runtime checks the types already guarantee.
 - Official suite tests that v1 fails are skipped via `test/json-schema-test-suite/failed-json-schema-test-suite.json`. When a change makes one pass, delete its entry. Regenerate the file with `pnpm test:write-failed-tests`.
 - A behavior change ships behind an opt-in option, with a one-time deprecation warning and a `MIGRATING.md` entry (see `disallowNewConditionalOptions`). Legacy switches go under `legacyOptions`, named for what they do, not a version. Warnings name the exact option to set.
-- When a change alters a rule or caveat in `.agents/skills/` or the `modifySchema` JSDoc, update it in the same merge request.
+- When a change alters a rule or caveat in `CODE_REVIEW*.md`, `.agents/skills/` or the `modifySchema` JSDoc, update it in the same merge request.
 
 ## Review
 
-Reviewing a JSF diff, or changing validation, conditionals, field generation, json-logic or `modifySchema`: read `.agents/skills/review/SKILL.md` first. It lists the JSON Schema spec rules and JSF caveats.
+Reviewing a JSF diff, or changing validation, conditionals, field generation, json-logic or `modifySchema`: read `.agents/skills/review/SKILL.md` and the matching `CODE_REVIEW*.md` files first. They list the JSON Schema spec rules and JSF caveats.

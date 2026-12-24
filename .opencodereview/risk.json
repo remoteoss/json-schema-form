@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "human_review_paths": [
+    ".opencodereview/**",
+    "CODE_REVIEW.md",
+    "**/CODE_REVIEW.md",
+    "**/CODE_REVIEW.*.md",
+    ".agents/**",
+    ".claude/**",
+    ".github/**",
+    ".gitlab/**",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsup.config.js",
+    "tsconfig.json",
+    "eslint.config.mjs",
+    "jest.config.mjs",
+    "scripts/**",
+    "src/**",
+    "v0/**"
+  ],
+  "ai_checks": [
+    "The change adds no hard-coded secrets, API keys, tokens, passwords or credentials, including in tests, fixtures, scripts and workflows.",
+    "This is a public repository: the change adds no internal issue tracker IDs, internal repository names, internal hostnames, private URLs or company-internal terminology in code, comments, tests, configuration or documentation.",
+    "The change does not remove, rename or break public exports, option defaults, error messages or the formErrors shape unless gated behind an opt-in option with a deprecation warning and MIGRATING.md entry.",
+    "The change does not add, remove or upgrade a runtime dependency without explicit justification.",
+    "The change does not skip, focus or delete existing tests or assertions without a linked issue.",
+    {
+      "check": "The change in v0/ is a minimal bug fix and does not introduce new features or unintended behavior changes.",
+      "paths": ["v0/**"]
+    }
+  ],
+  "auto_approve": false
+}
