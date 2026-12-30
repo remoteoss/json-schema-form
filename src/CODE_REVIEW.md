@@ -20,13 +20,13 @@
 - Applied `then` / `else` are deleted from the cloned schema.
 - A key in `if.properties` but not in `if.required` matches when the value is absent, so the branch fires on an empty form.
 - A `type` error on an `if.required` field makes the rule not match.
-- Value-based `items` conditionals run per row during validation. Per-row field state is not supported.
+- Value-based `items` conditionals run per row during validation. `groupArrayFields` exposes resolved fields per item; `fields` remains the shared template.
 - `handleValidation` updates `fields` in place.
 - Keep `modifySchema` JSDoc and `CODE_REVIEW*.md` updated when changing rules or caveats.
 
 ## json-logic
 
-- `x-jsf-logic-computedAttrs` doesn't walk `items`.
+- Root `x-jsf-logic-computedAttrs` doesn't walk `items`. Item-local computed values resolve per row in `groupArrayFields`.
 - `null` and `undefined` become `NaN`.
 - Custom operators go into one global registry. Add and remove them around every entry point.
 - Ensure custom operators never leak across calls or when an error is thrown.

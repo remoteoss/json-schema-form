@@ -4,8 +4,8 @@ import type { JsfObjectSchema, JsfSchema, ObjectValue, SchemaValue } from './typ
 import type { LegacyOptions } from './validation/schema'
 import { getErrorMessage } from './errors/messages'
 import { buildFieldSchema } from './field/schema'
-import { calculateFinalSchema, updateFieldProperties } from './mutations'
-import { addCustomJsonLogicOperations, removeCustomJsonLogicOperations } from './validation/json-logic'
+import { calculateFinalSchema, populateGroupArrayFields, updateFieldProperties } from './mutations'
+import { addCustomJsonLogicOperations, getJsonLogicContextFromSchema, removeCustomJsonLogicOperations } from './validation/json-logic'
 import { validateSchema } from './validation/schema'
 import { isObjectValue } from './validation/util'
 
@@ -300,6 +300,9 @@ function fillDefaults(schema: JsfSchema, values: SchemaValue): SchemaValue {
 
   // Object schema: recurse into properties, filling nested defaults.
   if (schema.properties) {
+    if (values !== undefined && !isObjectValue(values)) {
+      return values
+    }
     const baseValues: ObjectValue = isObjectValue(values) ? { ...values } : {}
 
     for (const [key, propSchema] of Object.entries(schema.properties)) {
@@ -343,52 +346,38 @@ export function createHeadlessForm(
 
   addCustomJsonLogicOperations(customJsonLogicOps)
 
-  // Default values are obtain based on the base schema and the initial values
-  // defaults set via sub-schemas (e.g. allOf, anyOf) are not considered here
-  const initialValues = fillDefaults(
-    schema,
-    options.initialValues || {},
-  )
+  try {
+    // Defaults come from the base schema, not conditional branches.
+    const initialValues = fillDefaults(schema, options.initialValues || {})
+    const jsonLogicContext = schema['x-jsf-logic'] ? getJsonLogicContextFromSchema(schema['x-jsf-logic'], initialValues) : undefined
+    const updatedSchema = calculateFinalSchema({ schema, values: initialValues, options })
+    const fields = buildFields({ schema: updatedSchema, originalSchema: schema, strictInputType })
+    populateGroupArrayFields({ fields, schema: updatedSchema, originalSchema: schema, values: initialValues, options, jsonLogicContext, strictInputType })
 
-  // Make a new version of the schema with all the computed attrs applied, as well as the final version of each property (taking into account conditional rules)
-  const updatedSchema = calculateFinalSchema({
-    schema,
-    values: initialValues,
-    options,
-  })
+    // TODO: check if we need this isError variable exposed
+    const isError = false
 
-  const fields = buildFields({ schema: updatedSchema, originalSchema: schema, strictInputType })
+    const handleValidation = (value: SchemaValue) => {
+      try {
+        addCustomJsonLogicOperations(customJsonLogicOps)
 
-  // TODO: check if we need this isError variable exposed
-  const isError = false
+        const updatedSchema = calculateFinalSchema({ schema, values: value, options })
+        const jsonLogicContext = schema['x-jsf-logic'] ? getJsonLogicContextFromSchema(schema['x-jsf-logic'], value) : undefined
+        const result = validate(value, updatedSchema, options.legacyOptions)
 
-  const handleValidation = (value: SchemaValue) => {
-    try {
-      addCustomJsonLogicOperations(customJsonLogicOps)
+        updateFieldProperties(fields, updatedSchema, schema)
+        populateGroupArrayFields({ fields, schema: updatedSchema, originalSchema: schema, values: value, options, jsonLogicContext, strictInputType: false })
 
-      const updatedSchema = calculateFinalSchema({
-        schema,
-        values: value,
-        options,
-      })
-
-      const result = validate(value, updatedSchema, options.legacyOptions)
-
-      updateFieldProperties(fields, updatedSchema, schema)
-
-      return result
+        return result
+      }
+      finally {
+        removeCustomJsonLogicOperations(customJsonLogicOps)
+      }
     }
-    finally {
-      removeCustomJsonLogicOperations(customJsonLogicOps)
-    }
+
+    return { fields, isError, error: null, handleValidation }
   }
-
-  removeCustomJsonLogicOperations(customJsonLogicOps)
-
-  return {
-    fields,
-    isError,
-    error: null,
-    handleValidation,
+  finally {
+    removeCustomJsonLogicOperations(customJsonLogicOps)
   }
 }

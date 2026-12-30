@@ -1,7 +1,11 @@
-import type { JsfObjectSchema, JsfSchema, JsfSchemaType } from '../../src/types'
-import { describe, expect, it } from '@jest/globals'
+import type { Field } from '../../src/field/type'
+import type { JsfObjectSchema, JsfSchema, JsfSchemaType, ObjectValue, SchemaValue } from '../../src/types'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
+import jsonLogic from 'json-logic-js'
 import { createHeadlessForm } from '../../src'
 import { buildFieldSchema as buildField } from '../../src/field/schema'
+import { getField } from '../../src/utils'
+import { mockConsole, restoreConsoleAndEnsureItWasNotCalled } from '../test-utils'
 
 describe('buildFieldArray', () => {
   function buildFieldSchema(schema: JsfSchema, name: string, required: boolean = false, strictInputType?: boolean, type?: JsfSchemaType) {
@@ -1178,9 +1182,7 @@ describe('buildFieldArray', () => {
       })
     })
 
-    describe.skip('with logic based on answers', () => {
-      // This is not implemented yet for group-array
-
+    describe('with logic based on answers', () => {
       it('correctly handles visibility', () => {
         const schema: JsfObjectSchema = {
           type: 'object',
@@ -1256,31 +1258,36 @@ describe('buildFieldArray', () => {
           initialValues: {
             children: [
               { full_name: 'john' },
+              { full_name: 'kim' },
             ],
           },
         })
 
-        // BUG:🐛 This should not fail. - The conditional is true, but it's behaving as if it was false
-        expect(form.fields.find(({ name }) => name === 'children')?.fields?.find(({ name }) => name === 'field_2')?.isVisible).toBe(false)
-        expect(form.fields.find(({ name }) => name === 'children')?.fields?.find(({ name }) => name === 'field_1')?.isVisible).toBe(true)
+        const children = getField(form.fields, 'children')
+        const template = children?.fields
+        expect(getField(children?.groupArrayFields?.[0] ?? [], 'field_2')?.isVisible).toBe(false)
+        expect(getField(children?.groupArrayFields?.[0] ?? [], 'field_1')?.isVisible).toBe(true)
+        expect(getField(children?.groupArrayFields?.[1] ?? [], 'field_2')?.isVisible).toBe(true)
+        expect(getField(children?.groupArrayFields?.[1] ?? [], 'field_1')?.isVisible).toBe(false)
+        expect(template?.every(field => field.isVisible)).toBe(true)
 
         // Assert when the condition is false
         form.handleValidation({
           children: [
             { full_name: 'kim' },
+            { full_name: 'john' },
           ],
         })
-        expect(form.fields.find(({ name }) => name === 'children')?.fields?.find(({ name }) => name === 'field_2')?.isVisible).toBe(false)
-        expect(form.fields.find(({ name }) => name === 'children')?.fields?.find(({ name }) => name === 'field_1')?.isVisible).toBe(true)
+        expect(getField(children?.groupArrayFields?.[0] ?? [], 'field_2')?.isVisible).toBe(true)
+        expect(getField(children?.groupArrayFields?.[0] ?? [], 'field_1')?.isVisible).toBe(false)
+        expect(getField(children?.groupArrayFields?.[1] ?? [], 'field_2')?.isVisible).toBe(false)
+        expect(getField(children?.groupArrayFields?.[1] ?? [], 'field_1')?.isVisible).toBe(true)
+        expect(children?.fields).toEqual(template)
       })
     })
   })
 
-  // These do not work with the current group-array API where all groups share the same `fields` property which
-  // makes it impossible to have different fields for each item in the array.
-  // This applies to all kinds of mutations such as conditional rendering, default values, etc. and not just titles.
-  // TODO: Check internal ticket: https://linear.app/remote/issue/RMT-1616/grouparray-hide-conditional-fields
-  describe.skip('mutation of array items', () => {
+  describe('mutation of array items', () => {
     // This schema describes a list of animals, where each animal has a kind which is either dog or cat and a name.
     // When the kind is dog, the name's title is set to "Dog name" and when the kind is cat, the name's title is set to "Cat name".
     const schema: JsfObjectSchema = {
@@ -1325,16 +1332,455 @@ describe('buildFieldArray', () => {
       const form = createHeadlessForm(schema)
 
       expect(form.handleValidation({ animals: [{ kind: 'dog', name: 'Buddy' }] }).formErrors).toBeUndefined()
-      const firstField = form.fields[0]?.fields?.[1]
+      const firstField = form.fields[0]?.groupArrayFields?.[0]?.[1]
 
       expect(firstField?.label).toBe('Dog Name')
+      expect(form.fields[0]?.fields?.[1]?.label).toBe('Animal Name')
     })
 
     it('mutates array items correctly when there are multiple items', () => {
       const form = createHeadlessForm(schema)
       expect(form.handleValidation({ animals: [{ kind: 'dog', name: 'Buddy' }, { kind: 'cat', name: 'Whiskers' }] }).formErrors).toBeUndefined()
-      // This creates a form where the two items both mutate the same field and we have no way to distinguish them
-      // as both will be rendered from the same fields in the `fields` property.
+      expect(form.fields[0]?.groupArrayFields?.[0]?.[1]?.label).toBe('Dog Name')
+      expect(form.fields[0]?.groupArrayFields?.[1]?.[1]?.label).toBe('Cat name')
+      expect(form.fields[0]?.fields?.[1]?.label).toBe('Animal Name')
+    })
+  })
+
+  describe('per-item fields', () => {
+    beforeEach(mockConsole)
+    afterEach(restoreConsoleAndEnsureItWasNotCalled)
+
+    const itemSchema: JsfSchema = {
+      'type': 'object',
+      'properties': {
+        active: { type: 'boolean' },
+        detail: { type: 'string', title: 'Detail', default: 'saved' },
+        choice: { type: 'string', enum: ['a', 'b'] },
+      },
+      'x-jsf-order': ['choice', 'active', 'detail'],
+      'if': { properties: { active: { const: true } }, required: ['active'] },
+      'then': {
+        required: ['detail'],
+        properties: {
+          detail: { 'title': 'Active detail', 'x-jsf-presentation': { inputType: 'textarea', rows: 4 } },
+          choice: { enum: ['a', 'new'] },
+        },
+      },
+      'else': { properties: { detail: false, choice: { enum: ['b'] } } },
+    }
+    const arraySchema: JsfSchema = { type: 'array', items: itemSchema }
+    const schema: JsfObjectSchema = { type: 'object', properties: { entries: arraySchema } }
+    const options = { disallowNewConditionalOptions: true }
+
+    function rowField(field: Field | undefined, row: number, name: string) {
+      return getField(field?.groupArrayFields?.[row] ?? [], name)
+    }
+
+    it('resolves each row independently and leaves the shared template intact', () => {
+      const form = createHeadlessForm(schema, { ...options, initialValues: { entries: [{ active: true }, { active: false }] } })
+      const entries = getField(form.fields, 'entries')
+      const template = entries?.fields
+      expect(entries?.groupArrayFields).toHaveLength(2)
+      expect(rowField(entries, 0, 'detail')).toMatchObject({ isVisible: true, required: true, label: 'Active detail', inputType: 'textarea', rows: 4, nameKey: 'detail' })
+      expect(rowField(entries, 1, 'detail')).toMatchObject({ isVisible: false, required: false, default: 'saved', nameKey: 'detail' })
+      expect(rowField(entries, 0, 'choice')?.options).toEqual([{ label: 'a', value: 'a' }])
+      expect(rowField(entries, 1, 'choice')?.options).toEqual([{ label: 'b', value: 'b' }])
+      expect(template?.map(field => field.name)).toEqual(['choice', 'active', 'detail'])
+      expect(template?.find(field => field.name === 'detail')).toMatchObject({ required: false, isVisible: true, label: 'Detail', inputType: 'text' })
+      expect(template?.find(field => field.name === 'choice')?.options).toHaveLength(2)
+      for (const row of entries?.groupArrayFields ?? []) {
+        expect(row.map(field => field.name)).toEqual(['choice', 'active', 'detail'])
+        expect(row.every(field => field.nameKey === field.name)).toBe(true)
+      }
+
+      expect(form.handleValidation({ entries: [{ active: true }, { active: false }] }).formErrors).toEqual({ entries: [{ detail: 'Required field' }] })
+      expect(entries?.fields).toEqual(template)
+      expect(rowField(entries, 0, 'detail')?.required).toBe(true)
+      expect(rowField(entries, 1, 'detail')?.isVisible).toBe(false)
+    })
+
+    it('refreshes the same parent field after edits, additions, removals and missing values', () => {
+      const form = createHeadlessForm(schema, options)
+      const fields = form.fields
+      const entries = getField(fields, 'entries')
+      const template = entries?.fields
+      expect(entries?.groupArrayFields).toEqual([])
+      form.handleValidation({ entries: [{ active: false }, { active: true, detail: 'ok' }] })
+      const secondRow = entries?.groupArrayFields?.[1]
+      form.handleValidation({ entries: [{ active: true, detail: 'ok' }, { active: true, detail: 'ok' }, { active: false }] })
+      expect(form.fields).toBe(fields)
+      expect(getField(form.fields, 'entries')).toBe(entries)
+      expect(entries?.groupArrayFields).toHaveLength(3)
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(true)
+      expect(entries?.groupArrayFields?.[1]).toEqual(secondRow)
+      expect(rowField(entries, 2, 'detail')?.isVisible).toBe(false)
+      form.handleValidation({ entries: [{ active: false }] })
+      expect(entries?.groupArrayFields).toHaveLength(1)
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(false)
+      for (const values of [{ entries: [] }, {}, { entries: null }]) {
+        form.handleValidation(values)
+        expect(entries?.groupArrayFields).toEqual([])
+      }
+      expect(entries?.fields).toEqual(template)
+    })
+
+    it.each<JsfSchemaType>(['object', ['object', 'null'], undefined])('walks a %j fieldset and clears rows under a hidden ancestor', (type) => {
+      const containerSchema: JsfObjectSchema = {
+        type: 'object',
+        properties: {
+          show: { type: 'boolean' },
+          section: {
+            'type': type,
+            'x-jsf-presentation': { inputType: 'fieldset' },
+            'properties': { enabled: { type: 'boolean' }, entries: arraySchema },
+            'if': { properties: { enabled: { const: true } }, required: ['enabled'] },
+            'then': { properties: { entries: { title: 'Enabled entries' } } },
+          },
+        },
+        allOf: [{ if: { properties: { show: { const: false } }, required: ['show'] }, then: { properties: { section: false } } }],
+      }
+      const visibleValues = { show: true, section: { enabled: true, entries: [{ active: true }, { active: false }] } }
+      const form = createHeadlessForm(containerSchema, { ...options, initialValues: visibleValues })
+      let entries = getField(form.fields, 'section', 'entries')
+      expect(entries?.label).toBe('Enabled entries')
+      expect(rowField(entries, 0, 'detail')?.required).toBe(true)
+      expect(rowField(entries, 1, 'detail')?.isVisible).toBe(false)
+      form.handleValidation({ ...visibleValues, section: { ...visibleValues.section, enabled: false } })
+      entries = getField(form.fields, 'section', 'entries')
+      expect(entries?.label).toBeUndefined()
+      expect(entries?.groupArrayFields).toHaveLength(2)
+      form.handleValidation({ ...visibleValues, show: false })
+      entries = getField(form.fields, 'section', 'entries')
+      expect(getField(form.fields, 'section')?.isVisible).toBe(false)
+      expect(entries?.groupArrayFields).toEqual([])
+      expect(entries?.fields).toHaveLength(3)
+      form.handleValidation(visibleValues)
+      expect(getField(form.fields, 'section', 'entries')?.groupArrayFields).toHaveLength(2)
+    })
+
+    it.each<JsfSchemaType>(['object', ['object', 'null'], undefined])('resolves %j items with nested fieldsets and nested arrays', (type) => {
+      const nestedSchema: JsfObjectSchema = {
+        type: 'object',
+        properties: {
+          entries: {
+            type: 'array',
+            items: {
+              type,
+              properties: {
+                section: { 'type': ['object', 'null'], 'x-jsf-presentation': { inputType: 'fieldset' }, 'properties': { entries: arraySchema } },
+                nested: arraySchema,
+              },
+            },
+          },
+        },
+      }
+      const values = { entries: [{ section: { entries: [{ active: true }] }, nested: [{ active: false }, { active: true }] }] }
+      const form = createHeadlessForm(nestedSchema, { ...options, initialValues: values })
+      for (let pass = 0; pass < 2; pass++) {
+        const entries = getField(form.fields, 'entries')
+        const section = rowField(entries, 0, 'section')
+        expect(rowField(getField(section?.fields ?? [], 'entries'), 0, 'detail')?.required).toBe(true)
+        const nested = rowField(entries, 0, 'nested')
+        expect(rowField(nested, 0, 'detail')?.isVisible).toBe(false)
+        expect(rowField(nested, 1, 'detail')?.required).toBe(true)
+        expect(rowField(entries, 0, 'nested')?.nameKey).toBe('nested')
+        form.handleValidation(values)
+      }
+      form.handleValidation({ entries: [{ nested: [] }] })
+      expect(rowField(getField(form.fields, 'entries'), 0, 'nested')?.groupArrayFields).toEqual([])
+    })
+
+    it('resolves conditionals inside a fieldset inside an item', () => {
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: { entries: { type: 'array', items: { type: 'object', properties: { section: itemSchema } } } },
+      }, { ...options, initialValues: { entries: [{ section: { active: true } }, { section: { active: false } }] } })
+      const entries = getField(form.fields, 'entries')
+      expect(getField(rowField(entries, 0, 'section')?.fields ?? [], 'detail')?.required).toBe(true)
+      expect(getField(rowField(entries, 1, 'section')?.fields ?? [], 'detail')?.isVisible).toBe(false)
+      form.handleValidation({ entries: [{ section: { active: false } }, { section: { active: true } }] })
+      expect(getField(rowField(entries, 0, 'section')?.fields ?? [], 'detail')?.isVisible).toBe(false)
+      expect(getField(rowField(entries, 1, 'section')?.fields ?? [], 'detail')?.required).toBe(true)
+    })
+
+    it('walks properties before items when a container defines both', () => {
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: {
+          section: {
+            type: 'object',
+            properties: { entries: arraySchema },
+            items: { type: 'string' },
+          },
+        },
+      }, { ...options, initialValues: { section: { entries: [{ active: true }] } } })
+      expect(getField(form.fields, 'section')?.groupArrayFields).toBeUndefined()
+      expect(rowField(getField(form.fields, 'section', 'entries'), 0, 'detail')?.required).toBe(true)
+      form.handleValidation({ section: { entries: [{ active: false }] } })
+      expect(getField(form.fields, 'section')?.groupArrayFields).toBeUndefined()
+      expect(rowField(getField(form.fields, 'section', 'entries'), 0, 'detail')?.isVisible).toBe(false)
+    })
+
+    it('clears hidden arrays while keeping their defaults and field templates', () => {
+      const defaultRows = [{ active: false }]
+      const hiddenSchema: JsfObjectSchema = {
+        type: 'object',
+        properties: { show: { type: 'boolean' }, children: { ...arraySchema, default: defaultRows } },
+        allOf: [{ if: { properties: { show: { const: false } }, required: ['show'] }, then: { properties: { children: false } } }],
+      }
+      const form = createHeadlessForm(hiddenSchema, { ...options, initialValues: { show: false } })
+      const children = getField(form.fields, 'children')
+      expect(children).toMatchObject({ isVisible: false, groupArrayFields: [], default: defaultRows })
+      expect(children?.fields).toHaveLength(3)
+      form.handleValidation({ show: true, children: [{ active: true }] })
+      expect(children?.groupArrayFields).toHaveLength(1)
+      form.handleValidation({ show: false, children: [{ active: true }] })
+      expect(children?.groupArrayFields).toEqual([])
+      expect(children?.default).toEqual(defaultRows)
+      expect(children?.fields).toHaveLength(3)
+    })
+
+    it.each([true, false])('keeps nested value rules after applying a constant %j branch', (condition) => {
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: {
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { active: { type: 'boolean' }, detail: { type: 'string' }, constant: { type: 'string' } },
+              if: condition,
+              then: { allOf: [itemSchema], properties: { constant: { title: 'Then constant' } } },
+              else: { allOf: [itemSchema], properties: { constant: { title: 'Else constant' } } },
+            },
+          },
+        },
+      }, { ...options, initialValues: { entries: [{ active: true }, { active: false }] } })
+      const entries = getField(form.fields, 'entries')
+      expect(rowField(entries, 0, 'constant')?.label).toBe(condition ? 'Then constant' : 'Else constant')
+      expect(rowField(entries, 0, 'detail')?.required).toBe(true)
+      expect(rowField(entries, 1, 'detail')?.isVisible).toBe(false)
+      expect(getField(entries?.fields ?? [], 'detail')?.isVisible).toBe(true)
+      expect(form.handleValidation({ entries: [{ active: false }, { active: true }] }).formErrors).toEqual({ entries: [undefined, { detail: 'Required field' }] })
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(false)
+      expect(rowField(entries, 1, 'detail')?.required).toBe(true)
+    })
+
+    it('uses root JSON Logic and cleans up custom operators on success and exceptions', () => {
+      const customSchema: JsfObjectSchema = {
+        'type': 'object',
+        'x-jsf-logic': { validations: { enabled: { rule: { row_fields_enabled: [{ var: 'enabled' }] } } } },
+        'properties': {
+          enabled: { type: 'boolean' },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { detail: { type: 'string', title: 'Detail' } },
+              if: { 'x-jsf-logic-validations': ['enabled'] },
+              then: { properties: { detail: { title: 'Enabled' } } },
+              else: { properties: { detail: false } },
+            },
+          },
+        },
+      }
+      const customJsonLogicOps = { row_fields_enabled: (value: unknown) => value === true }
+      const failingOperator = () => {
+        throw new Error('operator failed')
+      }
+      const rule = { row_fields_enabled: [true] }
+      const form = createHeadlessForm(customSchema, { ...options, customJsonLogicOps, initialValues: { enabled: true, entries: [{}, {}] } })
+      const entries = getField(form.fields, 'entries')
+      expect(rowField(entries, 0, 'detail')?.label).toBe('Enabled')
+      expect(rowField(entries, 1, 'detail')?.label).toBe('Enabled')
+      expect(() => jsonLogic.apply(rule)).toThrow(/Unrecognized operation/)
+      form.handleValidation({ enabled: false, entries: [{}, {}] })
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(false)
+      expect(() => jsonLogic.apply(rule)).toThrow(/Unrecognized operation/)
+      expect(() => createHeadlessForm(customSchema, { ...options, customJsonLogicOps: { row_fields_enabled: failingOperator }, initialValues: { entries: [{}] } })).toThrow('operator failed')
+      expect(() => jsonLogic.apply(rule)).toThrow(/Unrecognized operation/)
+      const throwingForm = createHeadlessForm(customSchema, { ...options, customJsonLogicOps: { row_fields_enabled: failingOperator } })
+      expect(() => throwingForm.handleValidation({ entries: [{}] })).toThrow('operator failed')
+      expect(() => jsonLogic.apply(rule)).toThrow(/Unrecognized operation/)
+    })
+
+    it('uses item-local JSON Logic when there is no root context', () => {
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: {
+          entries: {
+            type: 'array',
+            items: {
+              'type': 'object',
+              'properties': { active: { type: 'boolean' }, detail: { type: 'string' } },
+              'x-jsf-logic': {
+                validations: { active: { rule: { '==': [{ var: 'active' }, true] } } },
+                allOf: [{ if: { 'x-jsf-logic-validations': ['active'] }, then: { required: ['detail'] }, else: { properties: { detail: false } } }],
+              },
+            },
+          },
+        },
+      }, { ...options, initialValues: { entries: [{ active: true }, { active: false }] } })
+      const entries = getField(form.fields, 'entries')
+      expect(rowField(entries, 0, 'detail')?.required).toBe(true)
+      expect(rowField(entries, 1, 'detail')?.isVisible).toBe(false)
+      form.handleValidation({ entries: [{ active: false }, { active: true }] })
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(false)
+      expect(rowField(entries, 1, 'detail')?.required).toBe(true)
+    })
+
+    it('computes item attributes from row values without rerunning root computations per row', () => {
+      const rootComputation = jest.fn((value: unknown) => value)
+      const form = createHeadlessForm({
+        'type': 'object',
+        'x-jsf-logic': { computedValues: { root: { rule: { root_label: [{ var: 'title' }] } } } },
+        'properties': {
+          title: { type: 'string' },
+          summary: { 'type': 'string', 'x-jsf-logic-computedAttrs': { title: 'root' } },
+          entries: {
+            type: 'array',
+            items: {
+              'type': 'object',
+              'x-jsf-logic': { computedValues: { label: { rule: { var: 'title' } } } },
+              'properties': { title: { type: 'string' }, detail: { 'type': 'string', 'x-jsf-logic-computedAttrs': { title: 'label' } } },
+            },
+          },
+        },
+      }, { ...options, customJsonLogicOps: { root_label: rootComputation }, initialValues: { title: 'Root', entries: [{ title: 'First' }, { title: 'Second' }] } })
+      const entries = getField(form.fields, 'entries')
+      expect(rootComputation).toHaveBeenCalledTimes(1)
+      expect(getField(form.fields, 'summary')?.label).toBe('Root')
+      expect(rowField(entries, 0, 'detail')?.label).toBe('First')
+      expect(rowField(entries, 1, 'detail')?.label).toBe('Second')
+      form.handleValidation({ title: 'Updated', entries: [{ title: 'Third' }] })
+      expect(rootComputation).toHaveBeenCalledTimes(2)
+      expect(rowField(entries, 0, 'detail')?.label).toBe('Third')
+    })
+
+    it('keeps sparse positions and does not apply object rules to invalid rows', () => {
+      const invalidSchema: JsfObjectSchema = {
+        type: 'object',
+        properties: {
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { active: { type: 'boolean' }, detail: { type: 'string', title: 'Base' } },
+              if: { properties: { active: { const: true } } },
+              then: { properties: { detail: { title: 'Matched' } } },
+            },
+          },
+        },
+      }
+      const sparse: SchemaValue[] = []
+      sparse[0] = { active: true }
+      sparse[2] = { active: false }
+      for (const rows of [sparse, [null, 123]]) {
+        const form = createHeadlessForm(invalidSchema, { ...options, initialValues: { entries: rows } })
+        const entries = getField(form.fields, 'entries')
+        expect(entries?.groupArrayFields).toHaveLength(rows.length)
+        for (let i = 0; i < rows.length; i++) {
+          expect(rowField(entries, i, 'detail')?.label).toBe(i === 0 && rows === sparse ? 'Matched' : 'Base')
+        }
+        expect(() => form.handleValidation({ entries: rows })).not.toThrow()
+        for (let i = 0; i < rows.length; i++) {
+          expect(rowField(entries, i, 'detail')?.label).toBe(i === 0 && rows === sparse ? 'Matched' : 'Base')
+        }
+      }
+    })
+
+    it('wraps primitive items and does not add row fields to option arrays', () => {
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: {
+          entries: { 'type': 'array', 'items': { type: 'string' }, 'x-jsf-presentation': { inputType: 'group-array' } },
+          choices: { type: 'array', items: { anyOf: [{ const: 'a', title: 'A' }] } },
+        },
+      }, { initialValues: { entries: ['first', 'second'], choices: ['a'] } })
+      const entries = getField(form.fields, 'entries')
+      expect(entries?.groupArrayFields).toHaveLength(2)
+      expect(entries?.groupArrayFields?.[0]).toEqual(entries?.fields)
+      expect(entries?.groupArrayFields?.[0]?.[0]).toMatchObject({ name: 'item', inputType: 'text' })
+      expect(getField(form.fields, 'choices')?.groupArrayFields).toBeUndefined()
+      form.handleValidation({ entries: ['updated'] })
+      expect(entries?.groupArrayFields).toHaveLength(1)
+      expect(entries?.groupArrayFields?.[0]?.[0]?.name).toBe('item')
+    })
+
+    it('does not mutate caller values or schemas and retains presentation references', () => {
+      function deepFreeze<T>(value: T): T {
+        if (value !== null && typeof value === 'object') {
+          Object.values(value).forEach(deepFreeze)
+          Object.freeze(value)
+        }
+        return value
+      }
+      const component = () => null
+      const customSchema: JsfObjectSchema = deepFreeze({
+        type: 'object',
+        properties: {
+          entries: {
+            type: 'array',
+            items: {
+              ...itemSchema,
+              properties: { ...itemSchema.properties, detail: { 'type': 'string', 'x-jsf-presentation': { inputType: 'text', component, meta: { component, note: 'original' } } } },
+            },
+          },
+        },
+      })
+      const initialValues: ObjectValue = deepFreeze({ entries: [{ active: true }, { active: false }] })
+      const form = createHeadlessForm(customSchema, { ...options, initialValues })
+      const entries = getField(form.fields, 'entries')
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(true)
+      expect(rowField(entries, 0, 'detail')?.component).toBe(component)
+      expect(rowField(entries, 0, 'detail')?.meta).toEqual({ component, note: 'original' })
+      expect(rowField(entries, 1, 'detail')?.isVisible).toBe(false)
+      expect(rowField(entries, 1, 'detail')?.component).toBeUndefined()
+      expect(rowField(entries, 1, 'detail')?.meta).toBeUndefined()
+      const nextValues: ObjectValue = deepFreeze({ entries: [{ active: false }, { active: true }] })
+      form.handleValidation(nextValues)
+      expect(rowField(entries, 0, 'detail')?.isVisible).toBe(false)
+      expect(rowField(entries, 0, 'detail')?.component).toBeUndefined()
+      expect(rowField(entries, 0, 'detail')?.meta).toBeUndefined()
+      expect(rowField(entries, 1, 'detail')?.isVisible).toBe(true)
+      expect(rowField(entries, 1, 'detail')?.component).toBe(component)
+      expect(rowField(entries, 1, 'detail')?.meta).toEqual({ component, note: 'original' })
+      expect(initialValues).toEqual({ entries: [{ active: true }, { active: false }] })
+      expect(nextValues).toEqual({ entries: [{ active: false }, { active: true }] })
+      expect(customSchema.properties?.entries.items?.properties?.detail['x-jsf-presentation']?.component).toBe(component)
+    })
+
+    it('omits presentation props on hidden non-array fields and restores them when visible', () => {
+      const component = () => null
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: {
+          active: { type: 'boolean' },
+          secret: { 'type': 'string', 'x-jsf-presentation': { inputType: 'text', placeholder: 'Secret', component } },
+        },
+        allOf: [{
+          if: { properties: { active: { const: true } }, required: ['active'] },
+          then: {},
+          else: { properties: { secret: false } },
+        }],
+      }, { initialValues: { active: false } })
+
+      function expectHiddenSecret() {
+        expect(getField(form.fields, 'secret')?.isVisible).toBe(false)
+        expect(getField(form.fields, 'secret')?.placeholder).toBeUndefined()
+        expect(getField(form.fields, 'secret')?.component).toBeUndefined()
+      }
+
+      expectHiddenSecret()
+      form.handleValidation({ active: false })
+      expectHiddenSecret()
+      form.handleValidation({ active: true })
+      expect(getField(form.fields, 'secret')?.isVisible).toBe(true)
+      expect(getField(form.fields, 'secret')?.placeholder).toBe('Secret')
+      expect(getField(form.fields, 'secret')?.component).toBe(component)
+      form.handleValidation({ active: false })
+      expectHiddenSecret()
     })
   })
 

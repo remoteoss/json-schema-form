@@ -9,6 +9,8 @@ export interface Field {
   label?: string
   description?: string
   fields?: Field[]
+  /** Per-item resolved fields for a group-array, indexed by item position and refreshed on createHeadlessForm and handleValidation. */
+  groupArrayFields?: Field[][]
   // @deprecated in favor of inputType,
   type: FieldType
   inputType: FieldType

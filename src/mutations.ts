@@ -1,11 +1,11 @@
 import type { Field } from './field/type'
 import type { CreateHeadlessFormOptions } from './form'
 import type { JsfObjectSchema, JsfSchema, JsonLogicContext, NonBooleanJsfSchema, ObjectValue, SchemaValue } from './types'
-import { buildFieldSchema } from './field/schema'
+import { buildArrayItemFields, buildFieldSchema } from './field/schema'
 import { mergeFieldProperties, mergeSchemaBranch } from './utils'
 import { evaluateIfCondition } from './validation/conditions'
 import { applyComputedAttrsToSchema, getJsonLogicContextFromSchema } from './validation/json-logic'
-import { validateSchema } from './validation/schema'
+import { schemaTypeIncludes, validateSchema } from './validation/schema'
 import { isObjectValue, safeDeepClone } from './validation/util'
 
 /**
@@ -51,7 +51,7 @@ export function calculateFinalSchema({
  */
 function evaluateConditional(
   values: ObjectValue,
-  schema: JsfObjectSchema,
+  schema: NonBooleanJsfSchema,
   rule: NonBooleanJsfSchema,
   options: CreateHeadlessFormOptions = {},
   jsonLogicContext: JsonLogicContext | undefined,
@@ -95,7 +95,7 @@ function shouldProcessRule(ifNode: JsfSchema | undefined, constantIfsOnly: boole
  * @param jsonLogicContext - JSON Logic context
  */
 function applySchemaRules(
-  schema: JsfObjectSchema,
+  schema: NonBooleanJsfSchema,
   values: SchemaValue = {},
   options: CreateHeadlessFormOptions = {},
   jsonLogicContext: JsonLogicContext | undefined,
@@ -139,28 +139,16 @@ function applySchemaRules(
 
   if (schema.properties) {
     for (const [key, property] of Object.entries(schema.properties)) {
-      if (typeof property === 'object') {
-        const propertySchema = property as JsfObjectSchema
-        if (propertySchema.type === 'object') {
-          applySchemaRules(propertySchema, values[key] as ObjectValue, options, jsonLogicContext, constantIfsOnly)
+      if (typeof property === 'object' && property !== null) {
+        const propertySchema = property
+        if (propertySchema.properties && schemaTypeIncludes(propertySchema, 'object')) {
+          applySchemaRules(propertySchema, values[key], options, jsonLogicContext, constantIfsOnly)
         }
-        if (propertySchema.items) {
-          /*
-          * An array property has one shared `items` schema but many row values, so a
-          * value-dependent then/else branch cannot be baked into the schema — it would
-          * be wrong for any row where the condition evaluates differently. The previous
-          * workaround evaluated every rule against an empty object, which permanently
-          * merged (and deleted) whichever branch matched `{}`; rules with an `else` or
-          * a negated `if` were then wrong for every row and for validation too.
-          *
-          * Only constant conditionals (`if: true` / `if: false`) are pre-applied here —
-          * their branch is the same for every row, so baking them is safe and keeps
-          * schema-driven visibility inside items working. Value-dependent rules are
-          * left intact so `validateSchema` (via `validateCondition`) evaluates them per
-          * item with the row's actual value. Per-row FIELD mutations (visibility /
-          * required flags) remain unsupported for group-array items.
-          */
-          applySchemaRules(propertySchema.items as JsfObjectSchema, {}, options, jsonLogicContext, true)
+        if (typeof propertySchema.items === 'object' && propertySchema.items !== null) {
+          // Only constant branches belong in the shared item template. Value-dependent
+          // rules stay intact for per-row validation; `groupArrayFields` holds each
+          // row's resolved field state separately.
+          applySchemaRules(propertySchema.items, {}, options, jsonLogicContext, true)
         }
       }
     }
@@ -176,8 +164,11 @@ function applySchemaRules(
  * @param jsonLogicContext - JSON Logic context
  * @param constantIfsOnly - When true, only constant (boolean) conditionals are pre-applied
  */
-function processBranch(schema: JsfObjectSchema, values: SchemaValue, branch: JsfSchema, options: CreateHeadlessFormOptions = {}, jsonLogicContext: JsonLogicContext | undefined, constantIfsOnly: boolean = false) {
-  const branchSchema = branch as JsfObjectSchema
+function processBranch(schema: NonBooleanJsfSchema, values: SchemaValue, branch: JsfSchema, options: CreateHeadlessFormOptions = {}, jsonLogicContext: JsonLogicContext | undefined, constantIfsOnly: boolean = false) {
+  if (typeof branch !== 'object' || branch === null) {
+    return
+  }
+  const branchSchema = branch
 
   applySchemaRules(branchSchema, values, options, jsonLogicContext, constantIfsOnly)
   mergeSchemaBranch(schema, branchSchema, options)
@@ -188,7 +179,7 @@ function processBranch(schema: JsfObjectSchema, values: SchemaValue, branch: Jsf
  * @param fields - The fields array to mutate
  * @param schema - The schema to use for updating fields
  */
-export function updateFieldProperties(fields: Field[], schema: JsfObjectSchema, originalSchema: JsfSchema): void {
+export function updateFieldProperties(fields: Field[], schema: NonBooleanJsfSchema, originalSchema: JsfSchema): void {
   // Get new fields from schema
   const newFields = buildFieldSchema({
     schema,
@@ -212,10 +203,79 @@ export function updateFieldProperties(fields: Field[], schema: JsfObjectSchema, 
       const originalFieldSchema = originalSchema.properties?.[field.name]
 
       if (fieldSchema && typeof fieldSchema === 'object') {
-        if (field.fields && fieldSchema.type === 'object') {
-          updateFieldProperties(field.fields, fieldSchema as JsfObjectSchema, originalFieldSchema as JsfObjectSchema)
+        if (field.fields && fieldSchema.properties && schemaTypeIncludes(fieldSchema, 'object')) {
+          updateFieldProperties(field.fields, fieldSchema, originalFieldSchema || fieldSchema)
         }
       }
+    }
+  }
+}
+
+/** Refreshes per-item field definitions without changing the shared array field template. */
+export function populateGroupArrayFields({
+  fields,
+  schema,
+  originalSchema,
+  values,
+  options = {},
+  jsonLogicContext,
+  strictInputType,
+  parentHidden = false,
+}: {
+  fields: Field[]
+  schema: JsfSchema
+  originalSchema: JsfSchema
+  values: SchemaValue
+  options?: CreateHeadlessFormOptions
+  jsonLogicContext?: JsonLogicContext
+  strictInputType?: boolean
+  parentHidden?: boolean
+}): void {
+  for (const field of fields) {
+    const propertySchema = typeof schema === 'object' && schema !== null ? schema.properties?.[field.name] : undefined
+    const originalPropertySchema = typeof originalSchema === 'object' && originalSchema !== null ? originalSchema.properties?.[field.name] : undefined
+    const isHidden = parentHidden || !field.isVisible || propertySchema === false
+    // Hidden containers still have child templates, recovered from the original schema.
+    const fieldSchema = typeof propertySchema === 'object' && propertySchema !== null ? propertySchema : originalPropertySchema
+    if (!field.fields || typeof fieldSchema !== 'object' || fieldSchema === null) {
+      continue
+    }
+
+    const fieldValue = isObjectValue(values) ? values[field.name] : undefined
+    if (fieldSchema.properties) {
+      populateGroupArrayFields({ fields: field.fields, schema: fieldSchema, originalSchema: originalPropertySchema ?? fieldSchema, values: fieldValue, options, jsonLogicContext, strictInputType, parentHidden: isHidden })
+    }
+    else if (!field.options && fieldSchema.items !== undefined) {
+      if (isHidden || !Array.isArray(fieldValue)) {
+        field.groupArrayFields = []
+        continue
+      }
+
+      const rowFieldsList: Field[][] = []
+      for (let i = 0; i < fieldValue.length; i++) {
+        const rowValue = fieldValue[i]
+        const itemSchema = fieldSchema.items
+        if (typeof itemSchema !== 'object' || itemSchema === null) {
+          rowFieldsList.push([])
+          continue
+        }
+        const originalItemSchema = (typeof originalPropertySchema === 'object' && originalPropertySchema !== null && originalPropertySchema.items) || itemSchema
+        const rowSchemaCopy = safeDeepClone(itemSchema)
+        const itemLogic = rowSchemaCopy['x-jsf-logic']
+        const rowJsonLogicContext = jsonLogicContext ?? (itemLogic ? getJsonLogicContextFromSchema(itemLogic, rowValue) : undefined)
+        if (rowSchemaCopy.properties && schemaTypeIncludes(rowSchemaCopy, 'object') && isObjectValue(rowValue)) {
+          applySchemaRules(rowSchemaCopy, rowValue, options, rowJsonLogicContext, false)
+          if (itemLogic?.computedValues) {
+            // The computed-attribute walker only uses properties; nullable and typeless objects are safe too.
+            applyComputedAttrsToSchema(rowSchemaCopy as JsfObjectSchema, itemLogic.computedValues, rowValue)
+            applySchemaRules(rowSchemaCopy, rowValue, options, rowJsonLogicContext, false)
+          }
+        }
+        const rowFields = buildArrayItemFields(rowSchemaCopy, originalItemSchema, strictInputType)
+        populateGroupArrayFields({ fields: rowFields, schema: rowSchemaCopy, originalSchema: originalItemSchema, values: rowValue, options, jsonLogicContext: rowJsonLogicContext, strictInputType })
+        rowFieldsList.push(rowFields)
+      }
+      field.groupArrayFields = rowFieldsList
     }
   }
 }
@@ -226,6 +286,10 @@ export function updateFieldProperties(fields: Field[], schema: JsfObjectSchema, 
  * @param newObj - The object to compare with
  */
 function removeNonExistentProperties(obj: Field, newObj: Field) {
+  if (obj === newObj) {
+    return
+  }
+
   for (const [key] of Object.entries(obj)) {
     if (!newObj[key]) {
       delete obj[key]

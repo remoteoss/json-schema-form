@@ -1,7 +1,8 @@
-import type { JsfObjectSchema, JsfSchema, JsfSchemaType, NonBooleanJsfSchema, SchemaValue } from '../types'
+import type { JsfSchema, JsfSchemaType, NonBooleanJsfSchema, SchemaValue } from '../types'
 import type { Field, FieldOption, FieldType } from './type'
 import deepmerge from 'deepmerge'
 import { setCustomOrder } from '../custom/order'
+import { schemaTypeIncludes } from '../validation/schema'
 
 /**
  * Add checkbox attributes to a field
@@ -269,25 +270,29 @@ function getObjectFields(schema: NonBooleanJsfSchema, originalSchema: NonBoolean
  * @returns The fields for the schema or an empty array if the schema does not define any items
  */
 function getArrayFields(schema: NonBooleanJsfSchema, originalSchema: NonBooleanJsfSchema, strictInputType?: boolean): Field[] {
+  return buildArrayItemFields(schema.items ?? true, originalSchema.items, strictInputType)
+}
+
+/** Builds the fields for one array item, including hidden fields and custom field order. */
+export function buildArrayItemFields(itemSchema: JsfSchema, originalItemSchema: JsfSchema | undefined, strictInputType?: boolean): Field[] {
   const fields: Field[] = []
 
-  if (typeof schema.items !== 'object' || schema.items === null) {
+  if (typeof itemSchema !== 'object' || itemSchema === null) {
     return []
   }
 
-  if (schema.items?.type === 'object') {
-    const objectSchema = schema.items as JsfObjectSchema
-    const originalItemsSchema = originalSchema.items as JsfObjectSchema | undefined
+  if (itemSchema.properties && schemaTypeIncludes(itemSchema, 'object')) {
+    const originalItemsSchema = typeof originalItemSchema === 'object' && originalItemSchema !== null ? originalItemSchema : itemSchema
 
-    for (const key in objectSchema.properties) {
-      const isFieldRequired = objectSchema.required?.includes(key) || false
+    for (const key in itemSchema.properties) {
+      const isFieldRequired = itemSchema.required?.includes(key) || false
       const field = buildFieldSchema({
-        schema: objectSchema.properties[key],
+        schema: itemSchema.properties[key],
         name: key,
         required: isFieldRequired,
         // Use the inner field's original schema, not the GROUP_ARRAY schema
         // This prevents the GROUP_ARRAY's default from being copied to inner fields
-        originalSchema: originalItemsSchema?.properties?.[key] || objectSchema.properties[key],
+        originalSchema: originalItemsSchema.properties?.[key] || itemSchema.properties[key],
         strictInputType,
       })
       if (field) {
@@ -298,11 +303,11 @@ function getArrayFields(schema: NonBooleanJsfSchema, originalSchema: NonBooleanJ
   }
   else {
     const field = buildFieldSchema({
-      schema: schema.items,
+      schema: itemSchema,
       name: 'item',
       required: false,
       // Use the items schema from originalSchema, not the GROUP_ARRAY schema itself
-      originalSchema: originalSchema.items || schema.items,
+      originalSchema: originalItemSchema || itemSchema,
       strictInputType,
     })
     if (field) {
@@ -310,7 +315,7 @@ function getArrayFields(schema: NonBooleanJsfSchema, originalSchema: NonBooleanJ
     }
   }
 
-  const orderedFields = setCustomOrder(schema.items, fields)
+  const orderedFields = setCustomOrder(itemSchema, fields)
 
   return orderedFields
 }
