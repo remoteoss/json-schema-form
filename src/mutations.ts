@@ -219,7 +219,6 @@ export function populateGroupArrayFields({
   values,
   options = {},
   jsonLogicContext,
-  strictInputType,
   parentHidden = false,
 }: {
   fields: Field[]
@@ -228,7 +227,6 @@ export function populateGroupArrayFields({
   values: SchemaValue
   options?: CreateHeadlessFormOptions
   jsonLogicContext?: JsonLogicContext
-  strictInputType?: boolean
   parentHidden?: boolean
 }): void {
   for (const field of fields) {
@@ -243,9 +241,9 @@ export function populateGroupArrayFields({
 
     const fieldValue = isObjectValue(values) ? values[field.name] : undefined
     if (fieldSchema.properties) {
-      populateGroupArrayFields({ fields: field.fields, schema: fieldSchema, originalSchema: originalPropertySchema ?? fieldSchema, values: fieldValue, options, jsonLogicContext, strictInputType, parentHidden: isHidden })
+      populateGroupArrayFields({ fields: field.fields, schema: fieldSchema, originalSchema: originalPropertySchema ?? fieldSchema, values: fieldValue, options, jsonLogicContext, parentHidden: isHidden })
     }
-    else if (!field.options && fieldSchema.items !== undefined) {
+    else if (field.inputType === 'group-array' && !field.options && fieldSchema.items !== undefined) {
       if (isHidden || !Array.isArray(fieldValue)) {
         field.groupArrayFields = []
         continue
@@ -271,8 +269,8 @@ export function populateGroupArrayFields({
             applySchemaRules(rowSchemaCopy, rowValue, options, rowJsonLogicContext, false)
           }
         }
-        const rowFields = buildArrayItemFields(rowSchemaCopy, originalItemSchema, strictInputType)
-        populateGroupArrayFields({ fields: rowFields, schema: rowSchemaCopy, originalSchema: originalItemSchema, values: rowValue, options, jsonLogicContext: rowJsonLogicContext, strictInputType })
+        const rowFields = buildArrayItemFields(rowSchemaCopy, originalItemSchema)
+        populateGroupArrayFields({ fields: rowFields, schema: rowSchemaCopy, originalSchema: originalItemSchema, values: rowValue, options, jsonLogicContext: rowJsonLogicContext })
         rowFieldsList.push(rowFields)
       }
       field.groupArrayFields = rowFieldsList

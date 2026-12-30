@@ -1708,6 +1708,51 @@ describe('buildFieldArray', () => {
       expect(entries?.groupArrayFields?.[0]?.[0]?.name).toBe('item')
     })
 
+    it('skips non-group-array arrays and matches nested strictInputType handling', () => {
+      const form = createHeadlessForm({
+        type: 'object',
+        properties: {
+          attachments: {
+            'type': 'array',
+            'title': 'Attachments',
+            'items': {
+              type: 'object',
+              required: ['id'],
+              properties: { id: { type: 'string' }, filename: { type: 'string' } },
+            },
+            'x-jsf-presentation': { inputType: 'file' },
+          },
+          entries: {
+            'type': 'array',
+            'title': 'Entries',
+            'items': {
+              type: 'object',
+              properties: {
+                active: { type: 'boolean' },
+                note: { type: 'string', title: 'Note' },
+              },
+              if: { properties: { active: { const: true } }, required: ['active'] },
+              then: { required: ['note'] },
+              else: { properties: { note: false } },
+            },
+            'x-jsf-presentation': { inputType: 'group-array' },
+          },
+        },
+      }, {
+        strictInputType: true,
+        initialValues: {
+          attachments: [{ id: 'file-1', filename: 'receipt.pdf' }],
+          entries: [{ active: true, note: 'Keep' }, { active: false }],
+        },
+      })
+
+      expect(getField(form.fields, 'attachments')?.groupArrayFields).toBeUndefined()
+      const entries = getField(form.fields, 'entries')
+      expect(entries?.groupArrayFields).toHaveLength(2)
+      expect(rowField(entries, 0, 'note')).toMatchObject({ isVisible: true, required: true, inputType: 'text' })
+      expect(rowField(entries, 1, 'note')).toMatchObject({ isVisible: false, required: false, inputType: 'text' })
+    })
+
     it('does not mutate caller values or schemas and retains presentation references', () => {
       function deepFreeze<T>(value: T): T {
         if (value !== null && typeof value === 'object') {

@@ -352,7 +352,7 @@ export function createHeadlessForm(
     const jsonLogicContext = schema['x-jsf-logic'] ? getJsonLogicContextFromSchema(schema['x-jsf-logic'], initialValues) : undefined
     const updatedSchema = calculateFinalSchema({ schema, values: initialValues, options })
     const fields = buildFields({ schema: updatedSchema, originalSchema: schema, strictInputType })
-    populateGroupArrayFields({ fields, schema: updatedSchema, originalSchema: schema, values: initialValues, options, jsonLogicContext, strictInputType })
+    populateGroupArrayFields({ fields, schema: updatedSchema, originalSchema: schema, values: initialValues, options, jsonLogicContext })
 
     // TODO: check if we need this isError variable exposed
     const isError = false
@@ -366,7 +366,7 @@ export function createHeadlessForm(
         const result = validate(value, updatedSchema, options.legacyOptions)
 
         updateFieldProperties(fields, updatedSchema, schema)
-        populateGroupArrayFields({ fields, schema: updatedSchema, originalSchema: schema, values: value, options, jsonLogicContext, strictInputType: false })
+        populateGroupArrayFields({ fields, schema: updatedSchema, originalSchema: schema, values: value, options, jsonLogicContext })
 
         return result
       }
