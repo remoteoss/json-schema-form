@@ -30,15 +30,16 @@ export function validateString(
     return []
   }
 
-  const valueLength = [...new Intl.Segmenter().segment(value)].length
+  if (schema.minLength !== undefined || schema.maxLength !== undefined) {
+    const valueLength = [...new Intl.Segmenter().segment(value)].length
 
-  // Length validation
-  if (schema.minLength !== undefined && valueLength < schema.minLength) {
-    errors.push({ path, validation: 'minLength', schema, value })
-  }
+    if (schema.minLength !== undefined && valueLength < schema.minLength) {
+      errors.push({ path, validation: 'minLength', schema, value })
+    }
 
-  if (schema.maxLength !== undefined && valueLength > schema.maxLength) {
-    errors.push({ path, validation: 'maxLength', schema, value })
+    if (schema.maxLength !== undefined && valueLength > schema.maxLength) {
+      errors.push({ path, validation: 'maxLength', schema, value })
+    }
   }
 
   // Pattern validation
