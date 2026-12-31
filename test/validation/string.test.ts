@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 import { createHeadlessForm } from '../../src'
 
 describe('string validation', () => {
@@ -15,6 +15,37 @@ describe('string validation', () => {
         name: 'The value must be a string',
       },
     })
+  })
+
+  it('checks patterns without segmenting strings when no length limit is set', () => {
+    const form = createHeadlessForm({
+      type: 'object',
+      properties: {
+        code: { type: 'string', pattern: '^[a-z]+$' },
+      },
+    })
+    const segment = jest.spyOn(Intl.Segmenter.prototype, 'segment')
+    try {
+      expect(form.handleValidation({ code: 'abc' })).not.toHaveProperty('formErrors')
+      expect(form.handleValidation({ code: '123' })).toHaveProperty('formErrors.code')
+      expect(segment).not.toHaveBeenCalled()
+    }
+    finally {
+      segment.mockRestore()
+    }
+  })
+
+  it('counts grapheme clusters when both length limits apply', () => {
+    const form = createHeadlessForm({
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 2, maxLength: 2 },
+      },
+    })
+
+    expect(form.handleValidation({ name: '👩‍💻' })).toHaveProperty('formErrors.name')
+    expect(form.handleValidation({ name: '👩‍💻e\u0301' })).not.toHaveProperty('formErrors')
+    expect(form.handleValidation({ name: '👩‍💻e\u0301a' })).toHaveProperty('formErrors.name')
   })
 
   it('validates the string length against the minLength property', () => {
